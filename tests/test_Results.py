@@ -1,4 +1,5 @@
 import os
+import tracemalloc
 import unittest
 import numpy, numpy as np
 import moments
@@ -80,6 +81,37 @@ class ResultsTestCase(unittest.TestCase):
 
 
 class IntegrationValidityTestCase(unittest.TestCase):
+    def test_1d_neutral_matches_marginal_of_2d(self):
+        # Without migration or selection, the marginal of a two-population SFS
+        # evolves as a one-population SFS, and the two are integrated by
+        # different code. Both populations have the same size, so that the time
+        # steps are the same.
+        nu = lambda t: [1 + 4 * t]
+        fs2 = moments.Demographics2D.snm([15, 10])
+        fs1 = fs2.marginalize([1])
+        fs1.integrate(nu, 0.2)
+        fs2.integrate(lambda t: nu(t) * 2, 0.2)
+        # The first entry of the 2D marginal also counts mutations in the second
+        # population, which does not affect the polymorphic entries
+        marginal = fs2.marginalize([1])
+        self.assertTrue(
+            np.allclose(marginal.data[1:-1], fs1.data[1:-1], rtol=1e-12, atol=0)
+        )
+
+    def test_1d_neutral_large_sample_memory(self):
+        # A single population is integrated without building any (n + 1) x
+        # (n + 1) matrix, so memory grows linearly with the sample size (#111)
+        n = 4000
+        fs = moments.Demographics1D.snm([n])
+        tracemalloc.start()
+        try:
+            fs.integrate([2.0], 0.01)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # one dense (n + 1) x (n + 1) float64 matrix would take 128 MB
+        self.assertLess(peak, 16 * 1024**2)
+
     def test_negative_integration_time(self):
         fs = moments.Demographics1D.snm([20])
         with self.assertRaises(ValueError):

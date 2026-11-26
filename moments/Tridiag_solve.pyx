@@ -8,27 +8,6 @@ cimport numpy
 #------------------------------------------------------------------
 
 
-def mat_to_diag(numpy.ndarray[numpy.float64_t, ndim=2] mat):
-    """Extracts the 3 diagonals from a tridiagonal matrix mat
-    INPUT: 
-        mat         - tridiagonal matrix (numpy array)
-
-    OUTPUT:
-        a, d, c     - lists (or numpy arrays) a is the subdiagonal, d the
-                      main diagonal and c the superdiagonal.
-    """
-    cdef int i
-    cdef int n = mat.shape[0]
-    cdef numpy.ndarray[numpy.float64_t] a = numpy.zeros(n - 1)
-    cdef numpy.ndarray[numpy.float64_t] c = numpy.zeros(n - 1)
-    cdef numpy.ndarray[numpy.float64_t] d = numpy.zeros(n)
-    for i in xrange(n - 1):
-        a[i] = mat[i + 1, i]
-        c[i] = mat[i, i + 1]
-        d[i] = mat[i, i]
-    d[n - 1] = mat[n - 1, n - 1]
-    return a, d, c
-
 def factor(numpy.ndarray[numpy.float64_t] a, numpy.ndarray[numpy.float64_t] d, 
            numpy.ndarray[numpy.float64_t] c):
     """Performs LU factorization on tridiagonal matrix A
