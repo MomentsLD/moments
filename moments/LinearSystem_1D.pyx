@@ -53,15 +53,15 @@ cpdef calcD(int d):
     # loop over the fs elements:
     for i in range(d):
         if i > 1:
-            data.append((i-1) * (d-i))
+            data.append(<double>(i-1) * (d-i))
             row.append(i)
             col.append(i - 1)
         if i < d - 2:
-            data.append((i+1) * (d-i-2))
+            data.append(<double>(i+1) * (d-i-2))
             col.append(i + 1)
             row.append(i)
         if i > 0 and i < d - 1:
-            data.append(-2 * i * (d-i-1))
+            data.append(-2.0 * i * (d-i-1))
             row.append(i)
             col.append(i)
 
