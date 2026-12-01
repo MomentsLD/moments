@@ -718,10 +718,10 @@ def integrate_neutral(
     Nold = N.copy()
     Neff = N
 
-    # drift
-    vd = [ls1.calcD_dense(dims[i]) for i in range(len(n))]
-    diags = [ts.mat_to_diag(x) for x in vd]
-    D = [1.0 / 4 / N[i] * vd[i] for i in range(len(n))]
+    # drift: the matrices are tridiagonal, so build them as sparse matrices and
+    # take their diagonals for the tridiagonal solver
+    vd = [ls1.calcD(dims[i]) for i in range(len(n))]
+    diags = [(x.diagonal(-1), x.diagonal(0), x.diagonal(1)) for x in vd]
 
     # mutations
     if finite_genome == False:
@@ -773,7 +773,6 @@ def integrate_neutral(
         if (
             t == 0.0 or (Nold != N).any() or dt != dt_old
         ):  # SG not sure why dt_old is involved here.
-            D = [1.0 / 4 / Neff[i] * vd[i] for i in range(len(n))]
             A = [-0.5 * dt / 4 / Neff[i] * diags[i][0] for i in range(len(n))]
             Di = [
                 np.ones(dims[i]) - 0.5 * dt / 4 / Neff[i] * diags[i][1]
@@ -783,14 +782,20 @@ def integrate_neutral(
             # system inversion for backward scheme
             for i in range(len(n)):
                 ts.factor(A[i], Di[i], C[i])
-            Q = [np.eye(dims[i]) + 0.5 * dt * D[i] for i in range(len(n))]
+            if len(n) > 1:
+                Q = [
+                    np.eye(dims[i]) + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i].toarray())
+                    for i in range(len(n))
+                ]
 
         # drift, selection and migration (depends on the dimension)
         if len(n) == 1:
+            # With P = I - dt/2 D and Q = I + dt/2 D = 2I - P, the step
+            # P^-1 (Q sfs + b) equals P^-1 (2 sfs + b) - sfs, so Q is not needed.
             if finite_genome == False:
-                sfs = ts.solve(A[0], Di[0], C[0], np.dot(Q[0], sfs) + dt * B)
+                sfs = ts.solve(A[0], Di[0], C[0], 2 * sfs + dt * B) - sfs
             else:
-                sfs = ts.solve(A[0], Di[0], C[0], np.dot(Q[0], sfs) + (dt * B).dot(sfs))
+                sfs = ts.solve(A[0], Di[0], C[0], 2 * sfs + (dt * B).dot(sfs)) - sfs
         else:
             sfs = _update_step1(sfs, Q)
             if finite_genome == False:

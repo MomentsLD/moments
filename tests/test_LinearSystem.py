@@ -28,6 +28,27 @@ class LinearSystemTestCase(unittest.TestCase):
         d = LinearSystem_1D.calcD(25).todense()
         self.assertTrue(numpy.allclose(d, Dref))
 
+    def test_drift_matrix_large_diagonals(self):
+        # Products of sample indices. Above d = 65537 the diagonal does not
+        # fit in a 32-bit signed int, so compare the sparse diagonals with
+        # the same products computed in Python integers.
+        d = 70001
+        D = LinearSystem_1D.calcD(d)
+        lower = numpy.array(
+            [(i - 1) * (d - i) if i > 1 else 0 for i in range(1, d)], dtype=float
+        )
+        diagonal = numpy.array(
+            [-2 * i * (d - i - 1) if 0 < i < d - 1 else 0 for i in range(d)],
+            dtype=float,
+        )
+        upper = numpy.array(
+            [(i + 1) * (d - i - 2) if i < d - 2 else 0 for i in range(d - 1)],
+            dtype=float,
+        )
+        self.assertTrue(numpy.allclose(D.diagonal(-1), lower))
+        self.assertTrue(numpy.allclose(D.diagonal(0), diagonal))
+        self.assertTrue(numpy.allclose(D.diagonal(1), upper))
+
     def test_matrix_selection_1_1D(self):
         S1ref = dlim = numpy.genfromtxt(
             os.path.join(

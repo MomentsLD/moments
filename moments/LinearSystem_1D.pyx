@@ -53,32 +53,19 @@ cpdef calcD(int d):
     # loop over the fs elements:
     for i in range(d):
         if i > 1:
-            data.append((i-1) * (d-i))
+            data.append(<double>(i-1) * (d-i))
             row.append(i)
             col.append(i - 1)
         if i < d - 2:
-            data.append((i+1) * (d-i-2))
+            data.append(<double>(i+1) * (d-i-2))
             col.append(i + 1)
             row.append(i)
         if i > 0 and i < d - 1:
-            data.append(-2 * i * (d-i-1))
+            data.append(-2.0 * i * (d-i-1))
             row.append(i)
             col.append(i)
 
     return coo_matrix((data, (row, col)), shape=(d, d), dtype='float').tocsc()
-
-cpdef calcD_dense(int d):
-    cdef int i
-    cdef np.ndarray[np.float64_t, ndim = 2] res = np.zeros([d, d])
-    # loop over the fs elements:
-    for i in range(d):
-        if i > 1:
-            res[i, i - 1] = (i-1) * (d-i)
-        if i < d - 2:
-            res[i, i + 1] = (i+1) * (d-i-2)
-        if i > 0 and i < d - 1:
-            res[i, i] = -2 * i * (d-i-1)
-    return res
 
 
 """
