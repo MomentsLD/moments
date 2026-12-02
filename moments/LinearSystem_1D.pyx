@@ -74,7 +74,7 @@ dims = n1+1
 ljk is the Jacknife array corresponding to the concerned population size,
 """
 # selection with h = 0.5
-cpdef calcS(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS(int d, ljk):
     # Computes the jackknife-transformed selection matrix 1
     # for the addition of a single sample
     cdef int i, i_bis, i_ter
@@ -118,7 +118,7 @@ cpdef calcS(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 
 # selection with h != 0.5
-cpdef calcS2(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS2(int d, ljk):
     cdef int i, i_qua, i_ter
     cdef list data, row, col
     cdef np.float64_t g1, g2
@@ -151,7 +151,7 @@ cpdef calcS2(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 
 # under/over-dominance
-cpdef calcUnderdominance(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcUnderdominance(int d, ljk):
     cdef int i, n, i0, i1, i2
     cdef list data1, row1, col1
     cdef list data2, row2, col2
