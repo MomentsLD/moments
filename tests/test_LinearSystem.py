@@ -75,6 +75,38 @@ class LinearSystemTestCase(unittest.TestCase):
         S = -1.0 * (1 - 2 * 0.1) * s
         self.assertTrue(numpy.allclose(S.todense(), S2ref))
 
+    def test_matrix_selection_large_sample_size(self):
+        # The selection coefficients i * (d - i) / d do not fit in a 32-bit int once
+        # d is above 92,681. Build the matrix at d = 100,001 and compare its middle
+        # row with the same entries computed in Python, which has no overflow. The
+        # two-population builders with one population of size 1 must match it.
+        d = 100001
+        ljk = jk.calcJK13(d - 1)
+        S = LinearSystem_1D.calcS(d, ljk).tocsr()
+        i = d // 2
+        g1 = i * (d - i) / d
+        g2 = -(i + 1) * (d - 1 - i) / d
+        i_bis = jk.index_bis(i, d - 1)
+        i_ter = jk.index_bis(i + 1, d - 1)
+        # (column of S, coefficient, jackknife row, jackknife column), as in calcS
+        entries = [
+            (i_bis, g1, i - 1, i_bis - 1),
+            (i_bis - 1, g1, i - 1, i_bis - 2),
+            (i_bis + 1, g1, i - 1, i_bis),
+            (i_ter, g2, i, i_ter - 1),
+            (i_ter - 1, g2, i, i_ter - 2),
+            (i_ter + 1, g2, i, i_ter),
+        ]
+        expected = numpy.zeros(d)
+        for col, g, r, c in entries:
+            expected[col] += g * ljk[r, c]
+        row = S.getrow(i).toarray()[0]
+        self.assertTrue(numpy.allclose(row, expected, rtol=1e-12, atol=0))
+        S_1 = LinearSystem_2D.calcS_1(numpy.array([d, 1]), ljk)
+        S_2 = LinearSystem_2D.calcS_2(numpy.array([1, d]), ljk)
+        self.assertEqual((S_1 != S).nnz, 0)
+        self.assertEqual((S_2 != S).nnz, 0)
+
     def test_matrix_underdominance_1D(self):
         # Compares the underdominance matrix with a reference saved from the dense
         # jackknife code before #311, so changes to the jackknife storage or the

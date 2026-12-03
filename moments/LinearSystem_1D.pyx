@@ -91,8 +91,8 @@ cpdef calcS(int d, ThreeColumnJackknife ljk):
         i_bis = jk.index_bis(i, d - 1) # This picks the second jackknife index 
         i_ter = jk.index_bis(i + 1, d - 1) # This picks the third jackknife index
         # coefficients of the selection matrix
-        g1 = i * (d-i) / np.float64(d)
-        g2 = -(i+1) * (d-1-i) / np.float64(d)
+        g1 = <double>i * (d-i) / np.float64(d)
+        g2 = -<double>(i+1) * (d-1-i) / np.float64(d)
 
         if i < d - 1 and i > 0: # First deal with non-fixed variants
             data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
