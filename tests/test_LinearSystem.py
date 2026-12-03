@@ -75,6 +75,21 @@ class LinearSystemTestCase(unittest.TestCase):
         S = -1.0 * (1 - 2 * 0.1) * s
         self.assertTrue(numpy.allclose(S.todense(), S2ref))
 
+    def test_matrix_underdominance_1D(self):
+        # Compares the underdominance matrix with a reference saved from the dense
+        # jackknife code before #311, so changes to the jackknife storage or the
+        # builder that alter its values are caught.
+        Uref = numpy.genfromtxt(
+            os.path.join(
+                os.path.dirname(__file__), "test_files/underdominance_matrix_1D.csv"
+            ),
+            delimiter=",",
+        )
+        dims = numpy.array([25])
+        ljk = jk.calcJK23(int(dims[0] - 1))
+        U = LinearSystem_1D.calcUnderdominance(dims[0], ljk)
+        self.assertTrue(numpy.allclose(U.todense(), Uref, rtol=1e-12, atol=0))
+
     def test_matrix_drift_2D(self):
         Dref = dlim = numpy.genfromtxt(
             os.path.join(os.path.dirname(__file__), "test_files/drift_matrix.csv"),
@@ -113,6 +128,26 @@ class LinearSystemTestCase(unittest.TestCase):
         s2 = LinearSystem_2D.calcS2_2(dims, ljk[1])
         S2 = -0.8 * s1 + 0.2 * s2
         self.assertTrue(numpy.allclose(S2.todense(), S2ref))
+
+    def test_matrix_underdominance_2D(self):
+        # Compares the two-population underdominance matrices with a reference saved
+        # from the dense jackknife code before #311. The reference is stored as
+        # (row, col, value) triplets of the nonzero entries to keep the file small.
+        ref = numpy.genfromtxt(
+            os.path.join(
+                os.path.dirname(__file__), "test_files/underdominance_matrix.csv"
+            ),
+            delimiter=",",
+            skip_header=1,
+        )
+        dims = numpy.array([25, 30])
+        Uref = numpy.zeros((dims.prod(), dims.prod()))
+        Uref[ref[:, 0].astype(int), ref[:, 1].astype(int)] = ref[:, 2]
+        ljk = [jk.calcJK23(int(dims[i] - 1)) for i in range(len(dims))]
+        u1 = LinearSystem_2D.calcUnderdominance_1(dims, ljk[0])
+        u2 = LinearSystem_2D.calcUnderdominance_2(dims, ljk[1])
+        U = -0.8 * u1 + 0.2 * u2
+        self.assertTrue(numpy.allclose(U.todense(), Uref, rtol=1e-12, atol=0))
 
     def test_matrix_migration_2D(self):
         Mref = dlim = numpy.genfromtxt(

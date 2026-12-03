@@ -117,42 +117,12 @@ def _dense_jk23(n):
     return J
 
 
-def _pack(dense, n, two_jump):
-    rows = dense.shape[0]
-    centers = numpy.empty(rows, dtype=numpy.int32)
-    weights = numpy.empty((rows, 3), dtype=float)
-    for i in range(rows):
-        ibis = _index_bis_py(i + 1, n) - 1
-        if two_jump and (i == n - 1 or i == n):
-            ibis = n - 3
-        centers[i] = ibis
-        weights[i, 0] = dense[i, ibis - 1]
-        weights[i, 1] = dense[i, ibis]
-        weights[i, 2] = dense[i, ibis + 1]
-    return moments.Jackknife.ThreeColumnJackknife(centers, weights)
-
-
 def _scatter(J, shape):
     dense = numpy.zeros(shape)
     for i in range(shape[0]):
         for j in range(shape[1]):
             dense[i, j] = J[i, j]
     return dense
-
-
-class _UseDenseJackknife(object):
-    """Build steady states and integrations from the dense three-nonzero rows."""
-
-    def __enter__(self):
-        self._jk = moments.Jackknife
-        self._saved = (self._jk.calcJK13, self._jk.calcJK23)
-        self._jk.calcJK13 = lambda n: _pack(_dense_jk13(n), n, False)
-        self._jk.calcJK23 = lambda n: _pack(_dense_jk23(n), n, True)
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self._jk.calcJK13, self._jk.calcJK23 = self._saved
-        return False
 
 
 class JackknifeTestCase(unittest.TestCase):
@@ -186,58 +156,6 @@ class JackknifeTestCase(unittest.TestCase):
             dense23 = _dense_jk23(n)
             self.assertTrue(numpy.array_equal(stored13, dense13))
             self.assertTrue(numpy.array_equal(stored23, dense23))
-
-    def test_steady_state_matches_dense_reconstruction(self):
-        # gamma = 0 and gamma != 0 both read the same three columns.
-        sample_sizes = (12, 25, 40, 75)
-        cases = (
-            (0.0, 0.5),
-            (0.0, 0.2),
-            (-1.5, 0.3),
-            (2.0, 0.8),
-            (-4.0, 0.0),
-            (1.0, 1.0),
-        )
-        with _UseDenseJackknife():
-            dense = {
-                (n, gamma, h): moments.LinearSystem_1D.steady_state_1D(
-                    n, gamma=gamma, h=h
-                )
-                for n in sample_sizes
-                for gamma, h in cases
-            }
-        for n in sample_sizes:
-            for gamma, h in cases:
-                got = moments.LinearSystem_1D.steady_state_1D(n, gamma=gamma, h=h)
-                self.assertTrue(numpy.array_equal(got, dense[(n, gamma, h)]))
-
-    def test_snm_matches_dense_reconstruction(self):
-        for n in (20, 40, 100):
-            with _UseDenseJackknife():
-                dense = moments.Demographics1D.snm([n])
-            got = moments.Demographics1D.snm([n])
-            self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
-
-    def test_integrate_matches_dense_reconstruction(self):
-        # A short epoch. Without selection the one-population update does not
-        # read the jackknife; with selection it does. Both must match the
-        # dense rows.
-        n = 40
-        nu = 2.0
-        t = 0.05
-        runs = (
-            {"gamma": 0.0},
-            {"gamma": -1.5, "h": 0.3},
-            {"gamma": 2.0, "h": 0.8},
-        )
-        start = moments.Demographics1D.snm([n])
-        for kwargs in runs:
-            with _UseDenseJackknife():
-                dense = start.copy()
-                dense.integrate([nu], t, **kwargs)
-            got = start.copy()
-            got.integrate([nu], t, **kwargs)
-            self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
 
     def test_snm_three_column_memory(self):
         # snm builds both jackknives. The old dense arrays are
