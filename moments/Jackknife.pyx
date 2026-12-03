@@ -19,28 +19,24 @@ cpdef int index_bis(int i, int n):
     return int(min(max(python2round(<double>i * n / (n + 1.0)), 2), n-2))
 
 
-class ThreeColumnJackknife(object):
+cdef class ThreeColumnJackknife:
     """Three nonzero jackknife weights per row.
 
     weights[i, 0], weights[i, 1], weights[i, 2] sit in columns
     ibis[i] - 1, ibis[i], and ibis[i] + 1. Every other column is zero.
-    gamma = 0 and gamma != 0 both read this object.
+    gamma = 0 and gamma != 0 both read this object. Builders call at()
+    from C; the Python index uses that same read.
     """
 
     def __init__(self, ibis, weights):
-        self.ibis = ibis
-        self.weights = weights
+        self.ibis = np.asarray(ibis, dtype=np.int32)
+        self.weights = np.asarray(weights, dtype=float)
+        self._centers = self.ibis
+        self._weights = self.weights
 
     def __getitem__(self, key):
         row, col = key
-        center = self.ibis[row]
-        if col == center - 1:
-            return self.weights[row, 0]
-        if col == center:
-            return self.weights[row, 1]
-        if col == center + 1:
-            return self.weights[row, 2]
-        return 0.0
+        return self.at(row, col)
 
 
 # Compute the order 3 Jackknife extrapolation coefficients for 1 jump (Phi_n -> Phi_(n+1))

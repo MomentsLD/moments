@@ -2,7 +2,6 @@ import tracemalloc
 import unittest
 import numpy
 import moments
-import time
 
 
 def _index_bis_py(i, n):
@@ -118,13 +117,26 @@ def _dense_jk23(n):
     return J
 
 
+def _pack(dense, n, two_jump):
+    rows = dense.shape[0]
+    centers = numpy.empty(rows, dtype=numpy.int32)
+    weights = numpy.empty((rows, 3), dtype=float)
+    for i in range(rows):
+        ibis = _index_bis_py(i + 1, n) - 1
+        if two_jump and (i == n - 1 or i == n):
+            ibis = n - 3
+        centers[i] = ibis
+        weights[i, 0] = dense[i, ibis - 1]
+        weights[i, 1] = dense[i, ibis]
+        weights[i, 2] = dense[i, ibis + 1]
+    return moments.Jackknife.ThreeColumnJackknife(centers, weights)
+
+
 def _scatter(J, shape):
     dense = numpy.zeros(shape)
-    rows = numpy.arange(len(J.ibis))
-    centers = numpy.asarray(J.ibis)
-    dense[rows, centers - 1] = J.weights[:, 0]
-    dense[rows, centers] = J.weights[:, 1]
-    dense[rows, centers + 1] = J.weights[:, 2]
+    for i in range(shape[0]):
+        for j in range(shape[1]):
+            dense[i, j] = J[i, j]
     return dense
 
 
@@ -134,8 +146,8 @@ class _UseDenseJackknife(object):
     def __enter__(self):
         self._jk = moments.Jackknife
         self._saved = (self._jk.calcJK13, self._jk.calcJK23)
-        self._jk.calcJK13 = _dense_jk13
-        self._jk.calcJK23 = _dense_jk23
+        self._jk.calcJK13 = lambda n: _pack(_dense_jk13(n), n, False)
+        self._jk.calcJK23 = lambda n: _pack(_dense_jk23(n), n, True)
         return self
 
     def __exit__(self, exc_type, exc, tb):
@@ -143,18 +155,7 @@ class _UseDenseJackknife(object):
         return False
 
 
-def _max_abs(a, b):
-    return float(numpy.max(numpy.abs(numpy.asarray(a) - numpy.asarray(b))))
-
-
 class JackknifeTestCase(unittest.TestCase):
-    def setUp(self):
-        self.startTime = time.time()
-
-    def tearDown(self):
-        t = time.time() - self.startTime
-        print("%s: %.3f seconds" % (self.id(), t))
-
     def test_jk_one_jump(self):
         n = 100
         xx = numpy.array([1.0 / i for i in range(1, n)])
@@ -183,14 +184,6 @@ class JackknifeTestCase(unittest.TestCase):
             stored23 = _scatter(moments.Jackknife.calcJK23(n), (n + 1, n - 1))
             dense13 = _dense_jk13(n)
             dense23 = _dense_jk23(n)
-            diff13 = _max_abs(stored13, dense13)
-            diff23 = _max_abs(stored23, dense23)
-            nnz13 = int(numpy.count_nonzero(dense13))
-            nnz23 = int(numpy.count_nonzero(dense23))
-            print(
-                "weights n=%d jk13 max abs %.3e nnz %d; jk23 max abs %.3e nnz %d"
-                % (n, diff13, nnz13, diff23, nnz23)
-            )
             self.assertTrue(numpy.array_equal(stored13, dense13))
             self.assertTrue(numpy.array_equal(stored23, dense23))
 
@@ -216,8 +209,6 @@ class JackknifeTestCase(unittest.TestCase):
         for n in sample_sizes:
             for gamma, h in cases:
                 got = moments.LinearSystem_1D.steady_state_1D(n, gamma=gamma, h=h)
-                diff = _max_abs(got, dense[(n, gamma, h)])
-                print("steady n=%d gamma=%s h=%s max abs %.3e" % (n, gamma, h, diff))
                 self.assertTrue(numpy.array_equal(got, dense[(n, gamma, h)]))
 
     def test_snm_matches_dense_reconstruction(self):
@@ -225,8 +216,6 @@ class JackknifeTestCase(unittest.TestCase):
             with _UseDenseJackknife():
                 dense = moments.Demographics1D.snm([n])
             got = moments.Demographics1D.snm([n])
-            diff = _max_abs(got, dense)
-            print("snm n=%d max abs %.3e" % (n, diff))
             self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
 
     def test_integrate_matches_dense_reconstruction(self):
@@ -248,12 +237,6 @@ class JackknifeTestCase(unittest.TestCase):
                 dense.integrate([nu], t, **kwargs)
             got = start.copy()
             got.integrate([nu], t, **kwargs)
-            diff = _max_abs(got, dense)
-            h = kwargs.get("h", 0.5)
-            print(
-                "integrate n=%d nu=%s T=%s gamma=%s h=%s max abs %.3e"
-                % (n, nu, t, kwargs["gamma"], h, diff)
-            )
             self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
 
     def test_snm_three_column_memory(self):
@@ -261,25 +244,12 @@ class JackknifeTestCase(unittest.TestCase):
         # n x (n - 1) and (n + 1) x (n - 1) float64.
         n = 18000
         one_dense = n * (n - 1) * 8
-        both_dense = one_dense + (n + 1) * (n - 1) * 8
         tracemalloc.start()
         try:
             fs = moments.Demographics1D.snm([n])
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-        print(
-            "snm(%d) peak %d bytes (%.2f MiB); one dense jackknife %d bytes (%.2f MiB); both %d bytes (%.2f MiB)"
-            % (
-                n,
-                peak,
-                peak / 1024**2,
-                one_dense,
-                one_dense / 1024**2,
-                both_dense,
-                both_dense / 1024**2,
-            )
-        )
         self.assertEqual(len(fs), n + 1)
         self.assertGreater(float(fs[n // 2]), 0.0)
         self.assertLess(peak, one_dense)
@@ -289,7 +259,6 @@ class JackknifeTestCase(unittest.TestCase):
         n = 100000
         mismatches = 0
         int32_disagreements = 0
-        example = None
         for i in range(1, n + 2):
             got = moments.Jackknife.index_bis(i, n)
             ref = _index_bis_py(i, n)
@@ -298,21 +267,6 @@ class JackknifeTestCase(unittest.TestCase):
                 mismatches += 1
             if got != wrapped:
                 int32_disagreements += 1
-                if example is None:
-                    example = (i, got, ref, wrapped)
-        print(
-            "index_bis n=%d i=1..%d mismatches vs double %d; int32 disagreements %d; first i=%d library=%d double=%d int32=%d"
-            % (
-                n,
-                n + 1,
-                mismatches,
-                int32_disagreements,
-                example[0],
-                example[1],
-                example[2],
-                example[3],
-            )
-        )
         self.assertEqual(mismatches, 0)
         self.assertGreater(int32_disagreements, 0)
 

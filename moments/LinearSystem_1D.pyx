@@ -3,6 +3,7 @@ cimport numpy as np
 from scipy.sparse import linalg, coo_matrix
 
 import Jackknife as jk
+from Jackknife cimport ThreeColumnJackknife
 
 # needed for finite genome steady state spectrum calculation
 import scipy.special as scisp
@@ -74,7 +75,7 @@ dims = n1+1
 ljk is the Jacknife array corresponding to the concerned population size,
 """
 # selection with h = 0.5
-cpdef calcS(int d, ljk):
+cpdef calcS(int d, ThreeColumnJackknife ljk):
     # Computes the jackknife-transformed selection matrix 1
     # for the addition of a single sample
     cdef int i, i_bis, i_ter
@@ -94,22 +95,22 @@ cpdef calcS(int d, ljk):
         g2 = -(i+1) * (d-1-i) / np.float64(d)
 
         if i < d - 1 and i > 0: # First deal with non-fixed variants
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                    g1 * ljk[i - 1, i_bis], g2 * ljk[i, i_ter - 1],
-                    g2 * ljk[i, i_ter - 2], g2 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                    g1 * ljk.at(i - 1, i_bis), g2 * ljk.at(i, i_ter - 1),
+                    g2 * ljk.at(i, i_ter - 2), g2 * ljk.at(i, i_ter)]
             row += 6 * [i]
             col += [i_bis, i_bis - 1, i_bis + 1,
                     i_ter, i_ter - 1, i_ter + 1]
         
         elif i == 0: # g1=0
-            data += [g2 * ljk[i, i_ter - 1],
-                     g2 * ljk[i, i_ter - 2], g2 * ljk[i, i_ter]]
+            data += [g2 * ljk.at(i, i_ter - 1),
+                     g2 * ljk.at(i, i_ter - 2), g2 * ljk.at(i, i_ter)]
             row += 3 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1]
         
         elif i == d - 1: # g2=0
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                     g1 * ljk[i - 1, i_bis]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                     g1 * ljk.at(i - 1, i_bis)]
             row += 3 * [i]
             col += [i_bis, i_bis - 1, i_bis + 1]
 
@@ -118,7 +119,7 @@ cpdef calcS(int d, ljk):
 
 
 # selection with h != 0.5
-cpdef calcS2(int d, ljk):
+cpdef calcS2(int d, ThreeColumnJackknife ljk):
     cdef int i, i_qua, i_ter
     cdef list data, row, col
     cdef np.float64_t g1, g2
@@ -134,15 +135,15 @@ cpdef calcS2(int d, ljk):
         g2 = -(i+1) / np.float64(d) / (d+1.0) * (i+2) * (d-1-i)
         
         if i < d - 1:
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2],
-                     g1 * ljk[i, i_ter], g2 * ljk[i + 1, i_qua - 1],
-                     g2 * ljk[i + 1, i_qua - 2], g2 * ljk[i + 1, i_qua]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2),
+                     g1 * ljk.at(i, i_ter), g2 * ljk.at(i + 1, i_qua - 1),
+                     g2 * ljk.at(i + 1, i_qua - 2), g2 * ljk.at(i + 1, i_qua)]
             row += 6 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1,
                     i_qua, i_qua - 1, i_qua + 1]
     
         elif i == d - 1: # g2=0
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2], g1 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2), g1 * ljk.at(i, i_ter)]
             row += 3 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1]
 
@@ -151,7 +152,7 @@ cpdef calcS2(int d, ljk):
 
 
 # under/over-dominance
-cpdef calcUnderdominance(int d, ljk):
+cpdef calcUnderdominance(int d, ThreeColumnJackknife ljk):
     cdef int i, n, i0, i1, i2
     cdef list data1, row1, col1
     cdef list data2, row2, col2
@@ -172,21 +173,21 @@ cpdef calcUnderdominance(int d, ljk):
         g2 = -fac * (i + 1) * (n - i + 1) * (n - i)
         if i > 0 and i < n:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [i]
             col += [i0, i0 - 1, i0 + 1,
                      i1, i1 - 1, i1 + 1]
         elif i == 0:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [i]
             col += [i1, i1 - 1, i1 + 1]
         elif i == n:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0)
             ]
             row += 3 * [i]
             col += [i0, i0 - 1, i0 + 1]
@@ -196,21 +197,21 @@ cpdef calcUnderdominance(int d, ljk):
         g2 = -fac * (i + 1) * i * (n - i + 1)
         if i > 0 and i < n:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [i]
             col += [i2, i2 - 1, i2 + 1,
                      i1, i1 - 1, i1 + 1]
         elif i == n:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [i]
             col += [i1, i1 - 1, i1 + 1]
         elif i == 0:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2)
             ]
             row += 3 * [i]
             col += [i2, i2 - 1, i2 + 1]
