@@ -94,6 +94,14 @@ class IntegrationValidityTestCase(unittest.TestCase):
             marginal = fs.marginalize([1, 2])
             self.assertTrue(np.isclose(marginal[1], 1.0, rtol=1e-10))
 
+    def test_small_population_with_zero_migration_matrix(self):
+        # With an all-zero migration matrix and no selection, the jackknife (which
+        # needs n >= 4) is not used, so a population with a sample size of 2 works.
+        # At constant size, its marginal stays at the neutral steady state theta / i.
+        fs = moments.Demographics1D.snm([12]).split(0, 2, 10)
+        fs.integrate([1, 1], 0.1, m=[[0, 0], [0, 0]])
+        self.assertTrue(np.isclose(fs.marginalize([1])[1], 1.0, rtol=1e-10))
+
     def test_1d_neutral_matches_marginal_of_2d(self):
         # Without migration or selection, the marginal of a two-population SFS
         # evolves as a one-population SFS, and the two are integrated by
