@@ -6,13 +6,23 @@ import scipy.sparse
 import moments.TwoLocus.Numerics
 from copy import copy
 import os, sys
+import uuid
 
 import pickle
 
 
 def save_pickle(matrix, filename):
-    with open(filename, "wb+") as outfile:
-        pickle.dump(matrix, outfile, pickle.HIGHEST_PROTOCOL)
+    # Write to a temporary file and move it into place, so that another process
+    # reading the cache never sees a partially written file
+    tmp_name = f"{filename}.{uuid.uuid4().hex}.tmp"
+    with open(tmp_name, "xb") as outfile:
+        try:
+            pickle.dump(matrix, outfile, pickle.HIGHEST_PROTOCOL)
+        except BaseException:
+            outfile.close()
+            os.remove(tmp_name)
+            raise
+    os.replace(tmp_name, filename)
 
 
 def load_pickle(filename):
