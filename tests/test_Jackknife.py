@@ -157,14 +157,14 @@ class JackknifeTestCase(unittest.TestCase):
             self.assertTrue(numpy.array_equal(stored13, dense13))
             self.assertTrue(numpy.array_equal(stored23, dense23))
 
-    def test_snm_three_column_memory(self):
-        # snm builds both jackknives. The old dense arrays are
-        # n x (n - 1) and (n + 1) x (n - 1) float64.
+    def test_selection_steady_state_three_column_memory(self):
+        # The steady state with selection builds both jackknives. The old dense
+        # arrays are n x (n - 1) and (n + 1) x (n - 1) float64.
         n = 18000
         one_dense = n * (n - 1) * 8
         tracemalloc.start()
         try:
-            fs = moments.Demographics1D.snm([n])
+            fs = moments.LinearSystem_1D.steady_state_1D(n, gamma=-1.0)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()

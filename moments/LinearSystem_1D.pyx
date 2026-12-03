@@ -244,19 +244,20 @@ cpdef np.ndarray[np.float64_t] steady_state_1D(int n, float N=1.0, float gamma=0
     B[1] = n * u
 
     # matrix for drift
-    D = 1 / 4.0 / N * calcD(d)
-    # jackknife matrices
-    ljk = jk.calcJK13(int(d - 1))
-    ljk2 = jk.calcJK23(int(d - 1))
-    # matrix for selection
-    S = s * h * calcS(d, ljk)
-
-    S2 = s * (1-2.0*h) * calcS2(d, ljk2)
-
-    S3 = h * overdominance * calcUnderdominance(d, ljk2)
-
-    # matrix for migration
-    Mat = D + S + S2 + S3
+    Mat = 1 / 4.0 / N * calcD(d)
+    # Selection and dominance need the jackknife, so we
+    # only build them when they are nonzero.
+    if gamma != 0 or overdominance != 0:
+        # jackknife matrices
+        ljk = jk.calcJK13(int(d - 1))
+        ljk2 = jk.calcJK23(int(d - 1))
+        # matrix for additive selection
+        S = s * h * calcS(d, ljk)
+        # matrix for dominance
+        S2 = s * (1-2.0*h) * calcS2(d, ljk2)
+        # matrix for under/over-dominance
+        S3 = h * overdominance * calcUnderdominance(d, ljk2)
+        Mat = Mat + S + S2 + S3
 
     sfs = linalg.spsolve(Mat[1:d-1, 1:d-1], -B[1:d-1])
     sfs = np.insert(sfs, 0, 0.0)

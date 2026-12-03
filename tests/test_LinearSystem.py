@@ -195,6 +195,19 @@ class LinearSystemTestCase(unittest.TestCase):
 
         self.assertTrue(numpy.allclose(M.todense(), Mref))
 
+    def test_neutral_steady_state_small_sample_sizes(self):
+        # Neutral steady states do not use the jackknife, which needs n >= 4, so
+        # they work at any sample size and match the expected theta / i.
+        for n in range(1, 8):
+            fs = LinearSystem_1D.steady_state_1D(n)
+            expected = [0] + [1.0 / i for i in range(1, n)] + [0]
+            self.assertTrue(numpy.allclose(fs, expected))
+        fs1 = moments.Demographics1D.snm([2])
+        self.assertTrue(numpy.allclose(fs1.data, [0, 1, 0]))
+        fs2 = moments.Demographics2D.snm([1, 1])
+        self.assertTrue(numpy.allclose(fs2.data, [[0, 0.5], [0.5, 0]]))
+        self.assertEqual(fs2.shape, (2, 2))
+
     def test_steady_state(self):
         # test that integrating from steady_state doesn't make us leave steady state
         for gamma in [-10, 1, 10]:
