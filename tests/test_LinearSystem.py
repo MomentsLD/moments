@@ -220,5 +220,77 @@ class LinearSystemTestCase(unittest.TestCase):
         self.assertTrue(numpy.allclose(steady, after))
 
 
+class MatrixCacheTestCase(unittest.TestCase):
+    # Matrices built with the jackknife depend only on the sample sizes, so they are
+    # kept in memory for the session: two-population matrices in
+    # moments.Integration._matrix_cache, keyed by (builder, n_i, n_j), and
+    # one-population selection matrices in LinearSystem_1D._selection_cache, keyed
+    # by n. Reusing them must not change any results.
+
+    def setUp(self):
+        moments.Integration._matrix_cache.clear()
+        LinearSystem_1D._selection_cache.clear()
+
+    def test_two_population_cache_keys(self):
+        # Selection only in the first population and migration in both directions
+        # store those matrices for sample sizes (10, 14), and no selection
+        # matrices for the second population.
+        fs = moments.Demographics1D.snm([24]).split(0, 10, 14)
+        fs.integrate([1, 2], 0.1, m=[[0, 1], [2, 0]], gamma=[-1, 0])
+        expected = {
+            (LinearSystem_2D.calcS_1, 10, 14),
+            (LinearSystem_2D.calcS2_1, 10, 14),
+            (LinearSystem_2D.calcUnderdominance_1, 10, 14),
+            (LinearSystem_2D.calcM_1, 10, 14),
+            (LinearSystem_2D.calcM_2, 10, 14),
+        }
+        self.assertEqual(set(moments.Integration._matrix_cache), expected)
+
+    def test_one_population_cache_keys(self):
+        # Steady states and integration with selection store the selection
+        # matrices by sample size, also per population without migration, and
+        # neutral calls store nothing.
+        moments.Demographics1D.snm([12])
+        self.assertEqual(set(LinearSystem_1D._selection_cache), set())
+        LinearSystem_1D.steady_state_1D(20, gamma=-1.0)
+        self.assertEqual(set(LinearSystem_1D._selection_cache), {20})
+        moments.Demographics1D.snm([30]).integrate([2.0], 0.1, gamma=-1.0)
+        self.assertEqual(set(LinearSystem_1D._selection_cache), {20, 30})
+        fs = moments.Demographics1D.snm([24]).split(0, 10, 14)
+        fs.integrate([1, 2], 0.1, gamma=[0, -1])
+        self.assertEqual(set(LinearSystem_1D._selection_cache), {14, 20, 30})
+
+    def test_cached_matrices_give_same_results(self):
+        # A repeated call that reuses cached matrices gives bit-identical results
+        # to the first call, even after a call with different rates in between,
+        # so using the cached matrices never changes them.
+        def two_pops(gamma, h, m):
+            fs = moments.Demographics1D.snm([24]).split(0, 10, 14)
+            fs.integrate([1, 2], 0.1, m=m, gamma=gamma, h=h)
+            return fs.data
+
+        def one_pop_steady(gamma, h):
+            return LinearSystem_1D.steady_state_1D(20, gamma=gamma, h=h)
+
+        def one_pop_integrate(gamma, h):
+            fs = moments.Demographics1D.snm([30])
+            fs.integrate([2.0], 0.1, gamma=gamma, h=h)
+            return fs.data
+
+        for f, args, other in [
+            (
+                two_pops,
+                ([-1, 2], [0.3, 0.5], [[0, 1], [2, 0]]),
+                ([4, -3], [0.9, 0.1], [[0, 5], [0.5, 0]]),
+            ),
+            (one_pop_steady, (-1.0, 0.3), (4.0, 0.9)),
+            (one_pop_integrate, (-1.0, 0.3), (4.0, 0.9)),
+        ]:
+            first = f(*args)
+            f(*other)
+            again = f(*args)
+            self.assertTrue(numpy.array_equal(first, again))
+
+
 if __name__ == "__main__":
     unittest.main()

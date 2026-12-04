@@ -220,6 +220,20 @@ cpdef calcUnderdominance(int d, ThreeColumnJackknife ljk):
     return M
 
 
+# Selection matrices depend only on the sample size, so we keep them in memory for
+# the rest of the session, keyed by the sample size n.
+_selection_cache = {}
+
+def selection_matrices(int n):
+    # Returns the matrices for additive selection, dominance, and under/over-dominance
+    if n not in _selection_cache:
+        d = n + 1
+        ljk = jk.calcJK13(n)
+        ljk2 = jk.calcJK23(n)
+        _selection_cache[n] = (calcS(d, ljk), calcS2(d, ljk2), calcUnderdominance(d, ljk2))
+    return _selection_cache[n]
+
+
 """
 Steady state for 1D population
 """
@@ -248,16 +262,8 @@ cpdef np.ndarray[np.float64_t] steady_state_1D(int n, float N=1.0, float gamma=0
     # Selection and dominance need the jackknife, so we
     # only build them when they are nonzero.
     if gamma != 0 or overdominance != 0:
-        # jackknife matrices
-        ljk = jk.calcJK13(int(d - 1))
-        ljk2 = jk.calcJK23(int(d - 1))
-        # matrix for additive selection
-        S = s * h * calcS(d, ljk)
-        # matrix for dominance
-        S2 = s * (1-2.0*h) * calcS2(d, ljk2)
-        # matrix for under/over-dominance
-        S3 = h * overdominance * calcUnderdominance(d, ljk2)
-        Mat = Mat + S + S2 + S3
+        S, S2, S3 = selection_matrices(n)
+        Mat = Mat + s * h * S + s * (1-2.0*h) * S2 + h * overdominance * S3
 
     sfs = linalg.spsolve(Mat[1:d-1, 1:d-1], -B[1:d-1])
     sfs = np.insert(sfs, 0, 0.0)

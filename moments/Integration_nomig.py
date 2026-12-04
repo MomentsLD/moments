@@ -4,7 +4,6 @@ from scipy.sparse import linalg
 from . import Reversible
 import moments.Spectrum_mod
 from . import Numerics
-import Jackknife as jk
 import LinearSystem_1D as ls1
 import LinearSystem_2D as ls2
 import Tridiag_solve as ts
@@ -526,16 +525,10 @@ def integrate_nomig(
         callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
         for i in range(num_pops)
     ]
-    sel_pops = [i for i in range(num_pops) if with_sel[i]]
-
-    # We compute the jackknife matrices for populations with selection
-    ljk = {i: jk.calcJK13(int(dims[i] - 1)) for i in sel_pops}
-    ljk2 = {i: jk.calcJK23(int(dims[i] - 1)) for i in sel_pops}
-
-    # selection: additive, dominance, and the overdominance terms
-    vs = {i: ls1.calcS(dims[i], ljk[i]) for i in sel_pops}
-    vs2 = {i: ls1.calcS2(dims[i], ljk2[i]) for i in sel_pops}
-    vs3 = {i: ls1.calcUnderdominance(dims[i], ljk2[i]) for i in sel_pops}
+    # selection matrices (additive, dominance, and under/over-dominance)
+    sel_matrices = {
+        i: ls1.selection_matrices(n[i]) for i in range(num_pops) if with_sel[i]
+    }
 
     # mutations
     if finite_genome == False:
@@ -603,10 +596,13 @@ def integrate_nomig(
             M = []
             for i in range(num_pops):
                 if with_sel[i]:
-                    S1 = s_new[i] * h_new[i] * vs[i]
-                    S2 = s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i]
-                    S3 = h_new[i] * o_new[i] * vs3[i]
-                    M.append(D[i] + S1 + S2 + S3)
+                    S1, S2, S3 = sel_matrices[i]
+                    M.append(
+                        D[i]
+                        + s_new[i] * h_new[i] * S1
+                        + s_new[i] * (1 - 2.0 * h_new[i]) * S2
+                        + h_new[i] * o_new[i] * S3
+                    )
                 else:
                     M.append(D[i])
             # system inversion for backward scheme

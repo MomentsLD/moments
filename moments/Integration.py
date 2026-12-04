@@ -81,14 +81,23 @@ def _buildD(vd, dims, N):
     return res
 
 
+# Matrices built with the jackknife depend only on the sample sizes, so we keep them
+# in memory for the rest of the session, keyed by (builder, n_i, n_j).
+_matrix_cache = {}
+
+
 def _calc_if(calc, d_i, d_j, ljk):
     """
-    Builds a two-population matrix with the jackknife ljk. If ljk is None, the
-    matrix is not needed (see integrate_nD), and we return an empty matrix.
+    Builds a two-population matrix with the jackknife ljk, or returns it from the
+    cache. If ljk is None, the matrix is not needed (see integrate_nD), and we
+    return an empty matrix.
     """
     if ljk is None:
         return sp.sparse.csc_matrix((d_i * d_j, d_i * d_j))
-    return calc(np.array([d_i, d_j]), ljk)
+    key = (calc, int(d_i) - 1, int(d_j) - 1)
+    if key not in _matrix_cache:
+        _matrix_cache[key] = calc(np.array([d_i, d_j]), ljk)
+    return _matrix_cache[key]
 
 
 # Selection 1
