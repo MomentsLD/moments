@@ -788,8 +788,10 @@ def integrate_neutral(
             for i in range(len(n)):
                 ts.factor(A[i], Di[i], C[i])
             if len(n) > 1:
+                # Q is tridiagonal, so we keep it sparse
                 Q = [
-                    np.eye(dims[i]) + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i].toarray())
+                    sp.sparse.identity(dims[i], format="csc")
+                    + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i])
                     for i in range(len(n))
                 ]
 
