@@ -156,8 +156,8 @@ cpdef calcS_1(np.ndarray dims, ThreeColumnJackknife ljk):
         i_bis = jk.index_bis(i, d1 - 1)
         i_ter = jk.index_bis(i + 1, d1 - 1)
         # coefficients
-        g1 = i * (d1-i) / np.float64(d1)
-        g2 = -(i+1) * (d1-1-i) / np.float64(d1)
+        g1 = <double>i * (d1-i) / np.float64(d1)
+        g2 = -<double>(i+1) * (d1-1-i) / np.float64(d1)
         if i < d1 - 1:
             data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
                     g1 * ljk.at(i - 1, i_bis), g2 * ljk.at(i, i_ter - 1),
@@ -192,8 +192,8 @@ cpdef calcS_2(np.ndarray dims, ThreeColumnJackknife ljk):
         j_bis = jk.index_bis(j, d2 - 1)
         j_ter = jk.index_bis(j + 1, d2 - 1)
         # coefficients
-        g1 = j * (d2-j) / np.float64(d2)
-        g2 = -(j+1) * (d2-1-j) / np.float64(d2)
+        g1 = <double>j * (d2-j) / np.float64(d2)
+        g2 = -<double>(j+1) * (d2-1-j) / np.float64(d2)
         if j < d2 - 1:
             data += [g1 * ljk.at(j - 1, j_bis - 1), g1 * ljk.at(j - 1, j_bis - 2),
                     g1 * ljk.at(j - 1, j_bis), g2 * ljk.at(j, j_ter - 1),
@@ -437,7 +437,7 @@ m is the migration rate: m=m12 in calcM1 and m=m21 in calcM2
 """
 cpdef calcM_1(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, i, j, k, i_ter
-    cdef np.float64_t c, coeff1, coef2, coeff3
+    cdef np.float64_t c, coeff1, coeff2, coeff3
     cdef list data, row, col
     # number of degrees of freedom
     d = int(np.prod(dims))
@@ -508,7 +508,7 @@ cpdef calcM_1(np.ndarray dims, ThreeColumnJackknife ljk):
 
 cpdef calcM_2(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, i, j, k, i_ter
-    cdef np.float64_t c, coeff1, coef2, coeff3
+    cdef np.float64_t c, coeff1, coeff2, coeff3
     cdef list data, row, col
     # number of degrees of freedom
     d = int(np.prod(dims))

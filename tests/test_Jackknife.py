@@ -117,42 +117,12 @@ def _dense_jk23(n):
     return J
 
 
-def _pack(dense, n, two_jump):
-    rows = dense.shape[0]
-    centers = numpy.empty(rows, dtype=numpy.int32)
-    weights = numpy.empty((rows, 3), dtype=float)
-    for i in range(rows):
-        ibis = _index_bis_py(i + 1, n) - 1
-        if two_jump and (i == n - 1 or i == n):
-            ibis = n - 3
-        centers[i] = ibis
-        weights[i, 0] = dense[i, ibis - 1]
-        weights[i, 1] = dense[i, ibis]
-        weights[i, 2] = dense[i, ibis + 1]
-    return moments.Jackknife.ThreeColumnJackknife(centers, weights)
-
-
 def _scatter(J, shape):
     dense = numpy.zeros(shape)
     for i in range(shape[0]):
         for j in range(shape[1]):
             dense[i, j] = J[i, j]
     return dense
-
-
-class _UseDenseJackknife(object):
-    """Build steady states and integrations from the dense three-nonzero rows."""
-
-    def __enter__(self):
-        self._jk = moments.Jackknife
-        self._saved = (self._jk.calcJK13, self._jk.calcJK23)
-        self._jk.calcJK13 = lambda n: _pack(_dense_jk13(n), n, False)
-        self._jk.calcJK23 = lambda n: _pack(_dense_jk23(n), n, True)
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self._jk.calcJK13, self._jk.calcJK23 = self._saved
-        return False
 
 
 class JackknifeTestCase(unittest.TestCase):
@@ -187,66 +157,14 @@ class JackknifeTestCase(unittest.TestCase):
             self.assertTrue(numpy.array_equal(stored13, dense13))
             self.assertTrue(numpy.array_equal(stored23, dense23))
 
-    def test_steady_state_matches_dense_reconstruction(self):
-        # gamma = 0 and gamma != 0 both read the same three columns.
-        sample_sizes = (12, 25, 40, 75)
-        cases = (
-            (0.0, 0.5),
-            (0.0, 0.2),
-            (-1.5, 0.3),
-            (2.0, 0.8),
-            (-4.0, 0.0),
-            (1.0, 1.0),
-        )
-        with _UseDenseJackknife():
-            dense = {
-                (n, gamma, h): moments.LinearSystem_1D.steady_state_1D(
-                    n, gamma=gamma, h=h
-                )
-                for n in sample_sizes
-                for gamma, h in cases
-            }
-        for n in sample_sizes:
-            for gamma, h in cases:
-                got = moments.LinearSystem_1D.steady_state_1D(n, gamma=gamma, h=h)
-                self.assertTrue(numpy.array_equal(got, dense[(n, gamma, h)]))
-
-    def test_snm_matches_dense_reconstruction(self):
-        for n in (20, 40, 100):
-            with _UseDenseJackknife():
-                dense = moments.Demographics1D.snm([n])
-            got = moments.Demographics1D.snm([n])
-            self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
-
-    def test_integrate_matches_dense_reconstruction(self):
-        # A short epoch. Without selection the one-population update does not
-        # read the jackknife; with selection it does. Both must match the
-        # dense rows.
-        n = 40
-        nu = 2.0
-        t = 0.05
-        runs = (
-            {"gamma": 0.0},
-            {"gamma": -1.5, "h": 0.3},
-            {"gamma": 2.0, "h": 0.8},
-        )
-        start = moments.Demographics1D.snm([n])
-        for kwargs in runs:
-            with _UseDenseJackknife():
-                dense = start.copy()
-                dense.integrate([nu], t, **kwargs)
-            got = start.copy()
-            got.integrate([nu], t, **kwargs)
-            self.assertTrue(numpy.array_equal(numpy.asarray(got), numpy.asarray(dense)))
-
-    def test_snm_three_column_memory(self):
-        # snm builds both jackknives. The old dense arrays are
-        # n x (n - 1) and (n + 1) x (n - 1) float64.
+    def test_selection_steady_state_three_column_memory(self):
+        # The steady state with selection builds both jackknives. The old dense
+        # arrays are n x (n - 1) and (n + 1) x (n - 1) float64.
         n = 18000
         one_dense = n * (n - 1) * 8
         tracemalloc.start()
         try:
-            fs = moments.Demographics1D.snm([n])
+            fs = moments.LinearSystem_1D.steady_state_1D(n, gamma=-1.0)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -269,6 +187,48 @@ class JackknifeTestCase(unittest.TestCase):
                 int32_disagreements += 1
         self.assertEqual(mismatches, 0)
         self.assertGreater(int32_disagreements, 0)
+
+
+class SmallSampleSizeTestCase(unittest.TestCase):
+    # The three-point jackknife needs a sample size of at least 4. Selection,
+    # dominance, and migration use it, so with smaller sample sizes they should
+    # raise a clear ValueError, instead of an obscure error (n <= 2) or results from
+    # an invalid jackknife (n = 3). Neutral models without migration do not use the
+    # jackknife and are tested elsewhere.
+    message = "at least 4"
+
+    def test_jackknife_sample_size(self):
+        # Building either jackknife directly raises for n < 4 and works for n = 4.
+        for n in (1, 2, 3):
+            with self.assertRaisesRegex(ValueError, self.message):
+                moments.Jackknife.calcJK13(n)
+            with self.assertRaisesRegex(ValueError, self.message):
+                moments.Jackknife.calcJK23(n)
+        moments.Jackknife.calcJK13(4)
+        moments.Jackknife.calcJK23(4)
+
+    def test_selection_small_sample_size(self):
+        # Steady states and integration with selection or overdominance raise for
+        # n < 4 and work for n = 4.
+        for n in (2, 3):
+            for kwargs in ({"gamma": -1.0}, {"overdominance": 2.0}):
+                with self.assertRaisesRegex(ValueError, self.message):
+                    moments.LinearSystem_1D.steady_state_1D(n, **kwargs)
+                fs = moments.Demographics1D.snm([n])
+                with self.assertRaisesRegex(ValueError, self.message):
+                    fs.integrate([2.0], 0.1, **kwargs)
+        moments.LinearSystem_1D.steady_state_1D(4, gamma=-1.0)
+        moments.Demographics1D.snm([4]).integrate([2.0], 0.1, gamma=-1.0)
+
+    def test_migration_small_sample_size(self):
+        # Integrating with nonzero migration raises if any population has n < 4,
+        # and works when all have n >= 4.
+        for n in (2, 3):
+            fs = moments.Demographics1D.snm([n + 10]).split(0, n, 10)
+            with self.assertRaisesRegex(ValueError, self.message):
+                fs.integrate([1, 2], 0.1, m=[[0, 1], [1, 0]])
+        fs = moments.Demographics1D.snm([14]).split(0, 4, 10)
+        fs.integrate([1, 2], 0.1, m=[[0, 1], [1, 0]])
 
 
 if __name__ == "__main__":

@@ -498,10 +498,6 @@ def integrate_nomig(
     # effective pop size for the integration
     Neff = N
 
-    # we compute the matrices we will need
-    ljk = [jk.calcJK13(int(dims[i] - 1)) for i in range(num_pops)]
-    ljk2 = [jk.calcJK23(int(dims[i] - 1)) for i in range(num_pops)]
-
     # drift
     vd = [ls1.calcD(np.array(dims[i])) for i in range(num_pops)]
     D = [1.0 / 4 / N[i] * vd[i] for i in range(num_pops)]
@@ -523,17 +519,23 @@ def integrate_nomig(
         o_new = overdominance
     o_old = o_new.copy()
 
-    # selection part 1
-    vs = [ls1.calcS(dims[i], ljk[i]) for i in range(num_pops)]
-    S1 = [s_new[i] * h_new[i] * vs[i] for i in range(num_pops)]
+    # Selection and dominance need the jackknife, so we only build those matrices
+    # for populations where they can be nonzero. Neutral populations then work at
+    # any sample size.
+    with_sel = [
+        callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
+        for i in range(num_pops)
+    ]
+    sel_pops = [i for i in range(num_pops) if with_sel[i]]
 
-    # selection part 2
-    vs2 = [ls1.calcS2(dims[i], ljk2[i]) for i in range(num_pops)]
-    S2 = [s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i] for i in range(num_pops)]
+    # We compute the jackknife matrices for populations with selection
+    ljk = {i: jk.calcJK13(int(dims[i] - 1)) for i in sel_pops}
+    ljk2 = {i: jk.calcJK23(int(dims[i] - 1)) for i in sel_pops}
 
-    # overdominance term
-    vs3 = [ls1.calcUnderdominance(dims[i], ljk2[i]) for i in range(num_pops)]
-    S3 = [h_new[i] * o_new[i] * vs3[i] for i in range(num_pops)]
+    # selection: additive, dominance, and the overdominance terms
+    vs = {i: ls1.calcS(dims[i], ljk[i]) for i in sel_pops}
+    vs2 = {i: ls1.calcS2(dims[i], ljk2[i]) for i in sel_pops}
+    vs3 = {i: ls1.calcUnderdominance(dims[i], ljk2[i]) for i in sel_pops}
 
     # mutations
     if finite_genome == False:
@@ -597,20 +599,27 @@ def integrate_nomig(
             or (o_new != o_old).any()
         ):
             D = [1.0 / 4 / Neff[i] * vd[i] for i in range(num_pops)]
-            S1 = [s_new[i] * h_new[i] * vs[i] for i in range(num_pops)]
-            S2 = [s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i] for i in range(num_pops)]
-            S3 = [h_new[i] * o_new[i] * vs3[i] for i in range(num_pops)]
+            # drift, plus selection where it can be nonzero
+            M = []
+            for i in range(num_pops):
+                if with_sel[i]:
+                    S1 = s_new[i] * h_new[i] * vs[i]
+                    S2 = s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i]
+                    S3 = h_new[i] * o_new[i] * vs3[i]
+                    M.append(D[i] + S1 + S2 + S3)
+                else:
+                    M.append(D[i])
             # system inversion for backward scheme
             slv = [
                 linalg.factorized(
-                    sp.sparse.identity(S1[i].shape[0], dtype="float", format="csc")
-                    - dt / 2.0 * (D[i] + S1[i] + S2[i] + S3[i])
+                    sp.sparse.identity(dims[i], dtype="float", format="csc")
+                    - dt / 2.0 * M[i]
                 )
                 for i in range(len(n))
             ]
             Q = [
-                sp.sparse.identity(S1[i].shape[0], dtype="float", format="csc")
-                + dt / 2.0 * (D[i] + S1[i] + S2[i] + S3[i])
+                sp.sparse.identity(dims[i], dtype="float", format="csc")
+                + dt / 2.0 * M[i]
                 for i in range(len(n))
             ]
 

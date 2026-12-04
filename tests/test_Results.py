@@ -81,6 +81,27 @@ class ResultsTestCase(unittest.TestCase):
 
 
 class IntegrationValidityTestCase(unittest.TestCase):
+    def test_small_neutral_population_without_migration(self):
+        # Neutral populations do not use the jackknife, which needs n >= 4, so a
+        # population with a sample size of 2 works in a three-population model,
+        # also when another population is under selection. At constant size, its
+        # marginal stays at the neutral steady state theta / i, because drift and
+        # selection in the other populations do not change it.
+        for gamma in ([0, 0, 0], [0, -2, 0]):
+            fs = moments.Demographics1D.snm([22])
+            fs = fs.split(0, 2, 20).split(1, 10, 10)
+            fs.integrate([1, 1, 1], 0.1, gamma=gamma)
+            marginal = fs.marginalize([1, 2])
+            self.assertTrue(np.isclose(marginal[1], 1.0, rtol=1e-10))
+
+    def test_small_population_with_zero_migration_matrix(self):
+        # With an all-zero migration matrix and no selection, the jackknife (which
+        # needs n >= 4) is not used, so a population with a sample size of 2 works.
+        # At constant size, its marginal stays at the neutral steady state theta / i.
+        fs = moments.Demographics1D.snm([12]).split(0, 2, 10)
+        fs.integrate([1, 1], 0.1, m=[[0, 0], [0, 0]])
+        self.assertTrue(np.isclose(fs.marginalize([1])[1], 1.0, rtol=1e-10))
+
     def test_1d_neutral_matches_marginal_of_2d(self):
         # Without migration or selection, the marginal of a two-population SFS
         # evolves as a one-population SFS, and the two are integrated by

@@ -65,11 +65,10 @@ Change log
 
 1.7.2
 =====
-- ``snm`` and integration with selection no longer build dense jackknife
-  matrices. Each row stores three weights and the column ``ibis``, and this
-  is the jackknife used whether or not selection is zero (#111) (@larryivan)
-- Migration and selection read those three weights from C. The values are
-  unchanged (#111) (@larryivan)
+- Jackknife matrices are stored as three weights per row instead of dense
+  arrays, which reduces memory use at large sample sizes. Results are
+  unchanged, except that an integer overflow in choosing jackknife columns
+  is fixed for sample sizes above 46,340 (#111) (@larryivan)
 - Integrating the SFS of a single population without migration or selection
   no longer builds dense (n + 1) x (n + 1) matrices, so its memory use and
   time per step grow linearly with the sample size. The unused

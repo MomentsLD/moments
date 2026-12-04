@@ -81,6 +81,16 @@ def _buildD(vd, dims, N):
     return res
 
 
+def _calc_if(calc, d_i, d_j, ljk):
+    """
+    Builds a two-population matrix with the jackknife ljk. If ljk is None, the
+    matrix is not needed (see integrate_nD), and we return an empty matrix.
+    """
+    if ljk is None:
+        return sp.sparse.csc_matrix((d_i * d_j, d_i * d_j))
+    return calc(np.array([d_i, d_j]), ljk)
+
+
 # Selection 1
 def _calcS(dims, ljk):
     """
@@ -95,8 +105,8 @@ def _calcS(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcS_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcS_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcS_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcS_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -141,8 +151,8 @@ def _calcS2(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcS2_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcS2_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcS2_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcS2_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -155,8 +165,8 @@ def _calcUnderdominance(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcUnderdominance_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcUnderdominance_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcUnderdominance_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcUnderdominance_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -231,8 +241,8 @@ def _calcM(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcM_1(np.array([dims[i], dims[j]]), ljk[j]),
-                    ls2.calcM_2(np.array([dims[i], dims[j]]), ljk[i]),
+                    _calc_if(ls2.calcM_1, dims[i], dims[j], ljk[j]),
+                    _calc_if(ls2.calcM_2, dims[i], dims[j], ljk[i]),
                 ]
             )
     return res
@@ -998,10 +1008,6 @@ def integrate_nD(
     nbp = int(len(n) * (len(n) - 1) / 2)
     if len(n) == 1:
         nbp = 1
-    # we compute the matrices we will need
-    ljk = [jk.calcJK13(int(dims[i] - 1)) for i in range(len(dims))]
-    ljk2 = [jk.calcJK23(int(dims[i] - 1)) for i in range(len(dims))]
-
     # drift
     vd = _calcD(dims)
     D = _buildD(vd, dims, N)
@@ -1023,8 +1029,24 @@ def integrate_nD(
         o_new = overdominance
     o_old = o_new.copy()
 
+    # Selection, dominance, and migration need the jackknife, so we only build
+    # those matrices when they can be nonzero (selection is set per population).
+    with_sel = [
+        callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
+        for i in range(num_pops)
+    ]
+    with_mig = callable(mm) or np.any(mig != 0)
+    # we compute the matrices we will need
+    ljk = [
+        jk.calcJK13(int(dims[i] - 1)) if with_sel[i] or with_mig else None
+        for i in range(len(dims))
+    ]
+    ljk2 = [
+        jk.calcJK23(int(dims[i] - 1)) if with_sel[i] else None for i in range(len(dims))
+    ]
+
     # selection part 1
-    vs = _calcS(dims, ljk)
+    vs = _calcS(dims, [ljk[i] if with_sel[i] else None for i in range(len(dims))])
     S1 = _buildS(vs, dims, s_new, h_new)
 
     # selection part 2
@@ -1035,7 +1057,7 @@ def integrate_nD(
     S3 = _buildS3(vs3, dims, o_new, h_new)
 
     # migration
-    vm = _calcM(dims, ljk)
+    vm = _calcM(dims, ljk if with_mig else [None] * len(dims))
     Mi_bwd = _buildM(vm, dims, mig)
 
     # mutations

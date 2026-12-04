@@ -75,6 +75,53 @@ class LinearSystemTestCase(unittest.TestCase):
         S = -1.0 * (1 - 2 * 0.1) * s
         self.assertTrue(numpy.allclose(S.todense(), S2ref))
 
+    def test_matrix_selection_large_sample_size(self):
+        # The selection coefficients i * (d - i) / d do not fit in a 32-bit int once
+        # d is above 92,681. Build the matrix at d = 100,001 and compare its middle
+        # row with the same entries computed in Python, which has no overflow. The
+        # two-population builders with one population of size 1 must match it.
+        d = 100001
+        ljk = jk.calcJK13(d - 1)
+        S = LinearSystem_1D.calcS(d, ljk).tocsr()
+        i = d // 2
+        g1 = i * (d - i) / d
+        g2 = -(i + 1) * (d - 1 - i) / d
+        i_bis = jk.index_bis(i, d - 1)
+        i_ter = jk.index_bis(i + 1, d - 1)
+        # (column of S, coefficient, jackknife row, jackknife column), as in calcS
+        entries = [
+            (i_bis, g1, i - 1, i_bis - 1),
+            (i_bis - 1, g1, i - 1, i_bis - 2),
+            (i_bis + 1, g1, i - 1, i_bis),
+            (i_ter, g2, i, i_ter - 1),
+            (i_ter - 1, g2, i, i_ter - 2),
+            (i_ter + 1, g2, i, i_ter),
+        ]
+        expected = numpy.zeros(d)
+        for col, g, r, c in entries:
+            expected[col] += g * ljk[r, c]
+        row = S.getrow(i).toarray()[0]
+        self.assertTrue(numpy.allclose(row, expected, rtol=1e-12, atol=0))
+        S_1 = LinearSystem_2D.calcS_1(numpy.array([d, 1]), ljk)
+        S_2 = LinearSystem_2D.calcS_2(numpy.array([1, d]), ljk)
+        self.assertEqual((S_1 != S).nnz, 0)
+        self.assertEqual((S_2 != S).nnz, 0)
+
+    def test_matrix_underdominance_1D(self):
+        # Compares the underdominance matrix with a reference saved from the dense
+        # jackknife code before #311, so changes to the jackknife storage or the
+        # builder that alter its values are caught.
+        Uref = numpy.genfromtxt(
+            os.path.join(
+                os.path.dirname(__file__), "test_files/underdominance_matrix_1D.csv"
+            ),
+            delimiter=",",
+        )
+        dims = numpy.array([25])
+        ljk = jk.calcJK23(int(dims[0] - 1))
+        U = LinearSystem_1D.calcUnderdominance(dims[0], ljk)
+        self.assertTrue(numpy.allclose(U.todense(), Uref, rtol=1e-12, atol=0))
+
     def test_matrix_drift_2D(self):
         Dref = dlim = numpy.genfromtxt(
             os.path.join(os.path.dirname(__file__), "test_files/drift_matrix.csv"),
@@ -114,6 +161,26 @@ class LinearSystemTestCase(unittest.TestCase):
         S2 = -0.8 * s1 + 0.2 * s2
         self.assertTrue(numpy.allclose(S2.todense(), S2ref))
 
+    def test_matrix_underdominance_2D(self):
+        # Compares the two-population underdominance matrices with a reference saved
+        # from the dense jackknife code before #311. The reference is stored as
+        # (row, col, value) triplets of the nonzero entries to keep the file small.
+        ref = numpy.genfromtxt(
+            os.path.join(
+                os.path.dirname(__file__), "test_files/underdominance_matrix.csv"
+            ),
+            delimiter=",",
+            skip_header=1,
+        )
+        dims = numpy.array([25, 30])
+        Uref = numpy.zeros((dims.prod(), dims.prod()))
+        Uref[ref[:, 0].astype(int), ref[:, 1].astype(int)] = ref[:, 2]
+        ljk = [jk.calcJK23(int(dims[i] - 1)) for i in range(len(dims))]
+        u1 = LinearSystem_2D.calcUnderdominance_1(dims, ljk[0])
+        u2 = LinearSystem_2D.calcUnderdominance_2(dims, ljk[1])
+        U = -0.8 * u1 + 0.2 * u2
+        self.assertTrue(numpy.allclose(U.todense(), Uref, rtol=1e-12, atol=0))
+
     def test_matrix_migration_2D(self):
         Mref = dlim = numpy.genfromtxt(
             os.path.join(os.path.dirname(__file__), "test_files/migration_matrix.csv"),
@@ -127,6 +194,19 @@ class LinearSystemTestCase(unittest.TestCase):
         M = m[0, 1] * m1 + m[1, 0] * m2
 
         self.assertTrue(numpy.allclose(M.todense(), Mref))
+
+    def test_neutral_steady_state_small_sample_sizes(self):
+        # Neutral steady states do not use the jackknife, which needs n >= 4, so
+        # they work at any sample size and match the expected theta / i.
+        for n in range(1, 8):
+            fs = LinearSystem_1D.steady_state_1D(n)
+            expected = [0] + [1.0 / i for i in range(1, n)] + [0]
+            self.assertTrue(numpy.allclose(fs, expected))
+        fs1 = moments.Demographics1D.snm([2])
+        self.assertTrue(numpy.allclose(fs1.data, [0, 1, 0]))
+        fs2 = moments.Demographics2D.snm([1, 1])
+        self.assertTrue(numpy.allclose(fs2.data, [[0, 0.5], [0.5, 0]]))
+        self.assertEqual(fs2.shape, (2, 2))
 
     def test_steady_state(self):
         # test that integrating from steady_state doesn't make us leave steady state
