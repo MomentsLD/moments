@@ -189,5 +189,47 @@ class JackknifeTestCase(unittest.TestCase):
         self.assertGreater(int32_disagreements, 0)
 
 
+class SmallSampleSizeTestCase(unittest.TestCase):
+    # The three-point jackknife needs a sample size of at least 4. Selection,
+    # dominance, and migration use it, so with smaller sample sizes they should
+    # raise a clear ValueError, instead of an obscure error (n <= 2) or results from
+    # an invalid jackknife (n = 3). Neutral models without migration do not use the
+    # jackknife and are tested elsewhere.
+    message = "at least 4"
+
+    def test_jackknife_sample_size(self):
+        # Building either jackknife directly raises for n < 4 and works for n = 4.
+        for n in (1, 2, 3):
+            with self.assertRaisesRegex(ValueError, self.message):
+                moments.Jackknife.calcJK13(n)
+            with self.assertRaisesRegex(ValueError, self.message):
+                moments.Jackknife.calcJK23(n)
+        moments.Jackknife.calcJK13(4)
+        moments.Jackknife.calcJK23(4)
+
+    def test_selection_small_sample_size(self):
+        # Steady states and integration with selection or overdominance raise for
+        # n < 4 and work for n = 4.
+        for n in (2, 3):
+            for kwargs in ({"gamma": -1.0}, {"overdominance": 2.0}):
+                with self.assertRaisesRegex(ValueError, self.message):
+                    moments.LinearSystem_1D.steady_state_1D(n, **kwargs)
+                fs = moments.Demographics1D.snm([n])
+                with self.assertRaisesRegex(ValueError, self.message):
+                    fs.integrate([2.0], 0.1, **kwargs)
+        moments.LinearSystem_1D.steady_state_1D(4, gamma=-1.0)
+        moments.Demographics1D.snm([4]).integrate([2.0], 0.1, gamma=-1.0)
+
+    def test_migration_small_sample_size(self):
+        # Integrating with nonzero migration raises if any population has n < 4,
+        # and works when all have n >= 4.
+        for n in (2, 3):
+            fs = moments.Demographics1D.snm([n + 10]).split(0, n, 10)
+            with self.assertRaisesRegex(ValueError, self.message):
+                fs.integrate([1, 2], 0.1, m=[[0, 1], [1, 0]])
+        fs = moments.Demographics1D.snm([14]).split(0, 4, 10)
+        fs.integrate([1, 2], 0.1, m=[[0, 1], [1, 0]])
+
+
 if __name__ == "__main__":
     unittest.main()

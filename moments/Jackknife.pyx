@@ -42,6 +42,11 @@ cdef class ThreeColumnJackknife:
 # Compute the order 3 Jackknife extrapolation coefficients for 1 jump (Phi_n -> Phi_(n+1))
 cpdef calcJK13(int n):
     cdef int i, ibis
+    if n < 4:
+        raise ValueError(
+            f"Sample size {n} is too small: selection, dominance, and migration "
+            "use a jackknife that needs a sample size of at least 4"
+        )
     cdef np.ndarray[np.int32_t, ndim = 1] centers = np.empty(n, dtype=np.int32)
     cdef np.ndarray[np.float64_t, ndim = 2] weights = np.empty((n, 3), dtype=float)
     for i in range(n):
@@ -59,6 +64,11 @@ cpdef calcJK13(int n):
 # Compute the order 3 Jackknife extrapolation coefficients for 2 jumps (Phi_n -> Phi_(n+2))
 cpdef calcJK23(int n):
     cdef int i, ibis
+    if n < 4:
+        raise ValueError(
+            f"Sample size {n} is too small: selection, dominance, and migration "
+            "use a jackknife that needs a sample size of at least 4"
+        )
     cdef np.ndarray[np.int32_t, ndim = 1] centers = np.empty(n + 1, dtype=np.int32)
     cdef np.ndarray[np.float64_t, ndim = 2] weights = np.empty((n + 1, 3), dtype=float)
     for i in range(n + 1):
