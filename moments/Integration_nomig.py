@@ -656,7 +656,7 @@ def integrate_nomig(
             full, dt = step(sfs, t, dt)
             half, _ = step(sfs, t, dt / 2)
             half, _ = step(half, t + dt / 2, dt / 2)
-            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue
             sfs = full
@@ -852,7 +852,7 @@ def integrate_neutral(
             full, dt = step(sfs, t, dt)
             half, _ = step(sfs, t, dt / 2)
             half, _ = step(half, t + dt / 2, dt / 2)
-            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue
             sfs = full

@@ -769,15 +769,21 @@ def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     return dt
 
 
-def next_time_step(full, half, dt, dt_max, rtol=1e-4):
+def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
     """
     Time-step control for integration with adapt_dt=True. Compares the spectrum
     after one step of length dt (full) with the spectrum after two steps of length
-    dt / 2 (half), both from the same spectrum. Returns (accept, dt_next): accept is
+    dt / 2 (half), both from the same spectrum, over all entries except the two
+    corners (sites monomorphic in the sample). Returns (accept, dt_next): accept is
     True if the two agree to within rtol for each entry (entries below 1e-8 times
     the largest entry are allowed proportionally larger differences), and dt_next
     is the length to use for the next step, at most dt_max.
     """
+    corners = np.zeros(half.shape, dtype=bool)
+    corners[(0,) * half.ndim] = corners[(-1,) * half.ndim] = True
+    full, half = full[~corners], half[~corners]
+    if not half.any():
+        return True, dt
     atol = 1e-8 * np.max(np.abs(half))
     # The steps are second order, so the error of the full step is about a third
     # of its difference from the two half steps.
@@ -1236,10 +1242,10 @@ def integrate_nD(
         else:
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
-            full, dt, order_full = step(sfs, t, dt, order)
-            half, _, order_half = step(sfs, t, dt / 2, order)
+            full, dt, order_full = step(sfs.copy(), t, dt, order)
+            half, _, order_half = step(sfs.copy(), t, dt / 2, order)
             half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
-            accept, dt_adapt = next_time_step(full, half, dt, dt_max)
+            accept, dt_adapt = _next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue
             sfs, order = full, order_full

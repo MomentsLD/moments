@@ -776,16 +776,19 @@ class Spectrum(np.ma.masked_array):
             ``theta`` can be used in the reversible model in the case of symmetric
             mutation rates. In this case, ``theta`` must be set to << 1.
         :type theta: float, optional
-        :param adapt_dt: If True, adapt the time steps to keep the integration
-            accurate. Each step is compared with two steps of half the length, and is
-            shortened and retried when the two differ by more than about 1e-4
-            (relative to each entry); steps then lengthen again, up to the step set by
-            ``dt_fac``. This takes roughly three to seven times longer. It is likely
+        :param adapt_dt: If True, we use an adaptive time-step scheme. In each
+            time step we compare the result with that of two steps of half the
+            length. We shorten and retry if, for any entry, the estimated error
+            of the step (a third of the difference between the two results) is
+            larger than 1e-4 times that entry plus 1e-8 times the largest
+            entry; steps then lengthen again if error remains small, up to the
+            step set by ``dt_fac``. Adaptive time-steps require additional
+            computations and will result in slower integration. They are likely
             needed for large sample sizes (thousands or more) with changes in
-            population size, especially sudden reductions, where the default time
-            steps can give large errors in the low-frequency entries, and probably also
-            with strong selection or migration. Defaults to False, where the time steps
-            are set only by ``dt_fac``.
+            population size, especially sudden reductions, where the default
+            time steps can give large errors in the low-frequency entries, and
+            probably also with strong selection or migration. Defaults to
+            False, where the time steps are set only by ``dt_fac``.
         :type adapt_dt: bool, optional
         :param finite_genome: If True, simulate under the finite-genome model with
             reversible mutations. If using this model, we can specify the forward

@@ -5,10 +5,9 @@ import moments
 
 
 def max_rel_error(fs, ref):
-    # Largest relative difference over the entries where the reference is nonzero
-    fs, ref = np.asarray(fs), np.asarray(ref)
-    nonzero = ref != 0
-    return np.max(np.abs(fs[nonzero] / ref[nonzero] - 1))
+    # Largest relative difference over the entries that are not masked
+    unmasked = ~ref.mask
+    return np.max(np.abs(fs.data[unmasked] / ref.data[unmasked] - 1))
 
 
 class AdaptiveTimeStep(unittest.TestCase):
@@ -73,6 +72,18 @@ class AdaptiveTimeStep(unittest.TestCase):
             fs_adapt = fs0.copy()
             fs_adapt.integrate([1], 0.1, gamma=gamma, adapt_dt=True)
             self.assertTrue(np.array_equal(fs.data, fs_adapt.data))
+
+    def test_three_populations_with_migration(self):
+        # With three or more populations, integrate_nD updates the spectrum in place,
+        # so the full step and the two half steps must each start from their own copy
+        # of the spectrum. A sudden reduction in one population with migration.
+        fs0 = moments.Demographics1D.snm([30]).split(0, 10, 20).split(1, 10, 10)
+        m = [[0, 1, 0.5], [1, 0, 2], [0.3, 1, 0]]
+        ref = fs0.copy()
+        ref.integrate([0.05, 2, 0.5], 0.02, m=m, dt_fac=0.001)
+        fs = fs0.copy()
+        fs.integrate([0.05, 2, 0.5], 0.02, m=m, adapt_dt=True)
+        self.assertLess(max_rel_error(fs, ref), 1e-3)
 
 
 if __name__ == "__main__":

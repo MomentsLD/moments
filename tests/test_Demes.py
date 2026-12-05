@@ -914,6 +914,21 @@ class TestMomentsSFS(unittest.TestCase):
         fs_m[0, 0] = fs_m[-1, -1] = 0
         self.assertTrue(np.allclose(fs_m.data[1:-1], fs.data[1:-1]))
 
+    def test_time_step_arguments(self):
+        b = demes.Builder(time_units="generations")
+        b.add_deme(
+            "A", epochs=[dict(start_size=10000, end_time=200), dict(start_size=100)]
+        )
+        g = b.resolve()
+        samples = {"A": 4000}
+        ref = Demes.SFS(g, samples=samples, dt_fac=0.001)
+        fs = Demes.SFS(g, samples=samples)
+        fs_adapt = Demes.SFS(g, samples=samples, adapt_dt=True)
+        unmasked = ~ref.mask
+        rel_error = lambda x: np.max(np.abs(x.data[unmasked] / ref.data[unmasked] - 1))
+        self.assertGreater(rel_error(fs), 1e-2)
+        self.assertLess(rel_error(fs_adapt), 1e-3)
+
 
 class TestConcurrentEvents(unittest.TestCase):
     def setUp(self):
