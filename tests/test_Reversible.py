@@ -195,5 +195,49 @@ class FiniteGenomeTestCase(unittest.TestCase):
         self.assertTrue(np.allclose(fs_ss, fs.marginalize([1, 2]), rtol=2e-3))
 
 
+class ReversibleEquilibrium(unittest.TestCase):
+    theta = 0.001
+
+    def equilibrium(self, n, gamma=0):
+        return moments.LinearSystem_1D.steady_state_1D_reversible(
+            n, gamma=gamma, theta_fd=self.theta, theta_bd=self.theta
+        )
+
+    def test_one_population_with_selection(self):
+        # One population with selection, integrated by integrate_nomig.
+        n, gamma = 1000, -1.0
+        x = self.equilibrium(n, gamma)
+        fs = moments.Spectrum(x, mask_corners=False)
+        fs.integrate([1], 1, gamma=gamma, finite_genome=True, theta=self.theta)
+        self.assertTrue(np.allclose(fs.data, x, rtol=1e-5, atol=0))
+
+    def test_two_populations(self):
+        # Without migration, each population's marginal stays at its own
+        # equilibrium. This covers integrate_neutral (no selection), integrate_nD
+        # (an all-zero migration matrix), and integrate_nomig (selection).
+        cases = [
+            # ([n0, n1], gamma, mig)
+            ([100, 100], 0, None),
+            ([100, 100], 0, [[0, 0], [0, 0]]),
+            ([300, 300], -1.0, None),
+        ]
+        for ns, gamma, m in cases:
+            x = self.equilibrium(sum(ns), gamma)
+            fs = moments.Spectrum(x, mask_corners=False).split(0, ns[0], ns[1])
+            kwargs = {"finite_genome": True, "theta": self.theta}
+            if gamma != 0:
+                kwargs["gamma"] = [gamma, gamma]
+            if m is not None:
+                kwargs["m"] = m
+            fs.integrate([1, 1], 1, **kwargs)
+            for i, n in enumerate(ns):
+                marginal = fs.marginalize([1 - i])
+                self.assertTrue(
+                    np.allclose(
+                        marginal.data, self.equilibrium(n, gamma), rtol=1e-5, atol=0
+                    )
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

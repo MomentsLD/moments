@@ -621,18 +621,17 @@ def integrate_nomig(
 
         # drift, selection and migration (depends on the dimension)
         if len(n) == 1:
-            sfs = Q[0].dot(sfs)
             if finite_genome == False:
-                sfs = slv[0](sfs + dt * B)
+                sfs = slv[0](Q[0].dot(sfs) + dt * B)
             else:
-                sfs = slv[0](sfs + (dt * B).dot(sfs))
+                sfs = slv[0](Q[0].dot(sfs) + (dt * B).dot(sfs))
         elif len(n) > 1:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2(sfs, slv)
         Nold = N
         t += dt
@@ -804,12 +803,12 @@ def integrate_neutral(
             else:
                 sfs = ts.solve(A[0], Di[0], C[0], 2 * sfs + (dt * B).dot(sfs)) - sfs
         else:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
         t += dt

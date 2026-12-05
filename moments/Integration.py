@@ -1198,11 +1198,10 @@ def integrate_nD(
                     order = _permute(order)
             else:
                 for i in range(int(split_dt)):
-                    sfs = _update_step1(sfs, Q, dims, order)
-                    for j in range(len(n)):
-                        sfs = sfs + (dt / split_dt * B[j]).dot(sfs.flatten()).reshape(
-                            n + 1
-                        )
+                    mutations = sum(
+                        (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
+                    )
+                    sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
                     sfs = _update_step2(sfs, slv, dims, order)
                     order = _permute(order)
 
