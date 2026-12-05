@@ -4,7 +4,6 @@ from scipy.sparse import linalg
 from . import Reversible
 import moments.Spectrum_mod
 from . import Numerics
-import Jackknife as jk
 import LinearSystem_1D as ls1
 import LinearSystem_2D as ls2
 import Tridiag_solve as ts
@@ -408,7 +407,7 @@ def integrate_nomig(
     h=None,
     overdominance=None,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -526,16 +525,10 @@ def integrate_nomig(
         callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
         for i in range(num_pops)
     ]
-    sel_pops = [i for i in range(num_pops) if with_sel[i]]
-
-    # We compute the jackknife matrices for populations with selection
-    ljk = {i: jk.calcJK13(int(dims[i] - 1)) for i in sel_pops}
-    ljk2 = {i: jk.calcJK23(int(dims[i] - 1)) for i in sel_pops}
-
-    # selection: additive, dominance, and the overdominance terms
-    vs = {i: ls1.calcS(dims[i], ljk[i]) for i in sel_pops}
-    vs2 = {i: ls1.calcS2(dims[i], ljk2[i]) for i in sel_pops}
-    vs3 = {i: ls1.calcUnderdominance(dims[i], ljk2[i]) for i in sel_pops}
+    # selection matrices (additive, dominance, and under/over-dominance)
+    sel_matrices = {
+        i: ls1.selection_matrices(n[i]) for i in range(num_pops) if with_sel[i]
+    }
 
     # mutations
     if finite_genome == False:
@@ -543,16 +536,12 @@ def integrate_nomig(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # One time step of length dt from time t, which is shortened if the
+        # population sizes change too much. Returns the new spectrum and the step
+        # length used.
+        nonlocal N, Nold, Neff, dt_old, s_new, h_new, o_new, s_old, h_old, o_old
+        nonlocal slv, Q
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
             if np.any(N <= 0):
@@ -603,10 +592,13 @@ def integrate_nomig(
             M = []
             for i in range(num_pops):
                 if with_sel[i]:
-                    S1 = s_new[i] * h_new[i] * vs[i]
-                    S2 = s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i]
-                    S3 = h_new[i] * o_new[i] * vs3[i]
-                    M.append(D[i] + S1 + S2 + S3)
+                    S1, S2, S3 = sel_matrices[i]
+                    M.append(
+                        D[i]
+                        + s_new[i] * h_new[i] * S1
+                        + s_new[i] * (1 - 2.0 * h_new[i]) * S2
+                        + h_new[i] * o_new[i] * S3
+                    )
                 else:
                     M.append(D[i])
             # system inversion for backward scheme
@@ -625,24 +617,50 @@ def integrate_nomig(
 
         # drift, selection and migration (depends on the dimension)
         if len(n) == 1:
-            sfs = Q[0].dot(sfs)
             if finite_genome == False:
-                sfs = slv[0](sfs + dt * B)
+                sfs = slv[0](Q[0].dot(sfs) + dt * B)
             else:
-                sfs = slv[0](sfs + (dt * B).dot(sfs))
+                sfs = slv[0](Q[0].dot(sfs) + (dt * B).dot(sfs))
         elif len(n) > 1:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2(sfs, slv)
         Nold = N
-        t += dt
+        dt_old = dt
         s_old = s_new
         h_old = h_new
         o_old = o_new
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    slv = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
+        dt_max = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            half, _ = step(sfs, t, dt / 2)
+            half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
+        t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)
@@ -656,7 +674,7 @@ def integrate_neutral(
     tf,
     dt_fac=0.1,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -738,16 +756,11 @@ def integrate_neutral(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # One time step of length dt from time t, which is shortened if the
+        # population sizes change too much. Returns the new spectrum and the step
+        # length used.
+        nonlocal N, Nold, Neff, dt_old, A, Di, C, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -792,8 +805,10 @@ def integrate_neutral(
             for i in range(len(n)):
                 ts.factor(A[i], Di[i], C[i])
             if len(n) > 1:
+                # Q is tridiagonal, so we keep it sparse
                 Q = [
-                    np.eye(dims[i]) + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i].toarray())
+                    sp.sparse.identity(dims[i], format="csc")
+                    + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i])
                     for i in range(len(n))
                 ]
 
@@ -806,14 +821,41 @@ def integrate_neutral(
             else:
                 sfs = ts.solve(A[0], Di[0], C[0], 2 * sfs + (dt * B).dot(sfs)) - sfs
         else:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
+        dt_old = dt
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    A = Di = C = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
+        dt_max = min(Integration.compute_dt(N), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            half, _ = step(sfs, t, dt / 2)
+            half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
         t += dt
 
     if finite_genome == False:

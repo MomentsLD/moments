@@ -81,14 +81,23 @@ def _buildD(vd, dims, N):
     return res
 
 
+# Matrices built with the jackknife depend only on the sample sizes, so we keep them
+# in memory for the rest of the session, keyed by (builder, n_i, n_j).
+_matrix_cache = {}
+
+
 def _calc_if(calc, d_i, d_j, ljk):
     """
-    Builds a two-population matrix with the jackknife ljk. If ljk is None, the
-    matrix is not needed (see integrate_nD), and we return an empty matrix.
+    Builds a two-population matrix with the jackknife ljk, or returns it from the
+    cache. If ljk is None, the matrix is not needed (see integrate_nD), and we
+    return an empty matrix.
     """
     if ljk is None:
         return sp.sparse.csc_matrix((d_i * d_j, d_i * d_j))
-    return calc(np.array([d_i, d_j]), ljk)
+    key = (calc, int(d_i) - 1, int(d_j) - 1)
+    if key not in _matrix_cache:
+        _matrix_cache[key] = calc(np.array([d_i, d_j]), ljk)
+    return _matrix_cache[key]
 
 
 # Selection 1
@@ -760,6 +769,24 @@ def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     return dt
 
 
+def next_time_step(full, half, dt, dt_max, rtol=1e-4):
+    """
+    Time-step control for integration with adapt_dt=True. Compares the spectrum
+    after one step of length dt (full) with the spectrum after two steps of length
+    dt / 2 (half), both from the same spectrum. Returns (accept, dt_next): accept is
+    True if the two agree to within rtol for each entry (entries below 1e-8 times
+    the largest entry are allowed proportionally larger differences), and dt_next
+    is the length to use for the next step, at most dt_max.
+    """
+    atol = 1e-8 * np.max(np.abs(half))
+    # The steps are second order, so the error of the full step is about a third
+    # of its difference from the two half steps.
+    err = np.max(np.abs(half - full) / (3 * (atol + rtol * np.abs(half))))
+    accept = err <= 1
+    factor = 2 if err == 0 else min(2, max(0.2, 0.9 * err ** (-1 / 3)))
+    return accept, min(dt_max, dt * factor)
+
+
 def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.1):
     # def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.05):
     if m is None:
@@ -1074,21 +1101,12 @@ def integrate_nD(
     if len(n) > 2:
         split_dt = 2.0 * len(n)
 
-    # indicator of negative entries
-    neg = False
-
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-
-    while t < Tmax:
-        dt_old = dt
-        sfs_old = sfs
-        if neg == False:
-            dt = min(compute_dt(N, mig, s_new, h_new), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt, order):
+        # One time step of length dt from time t, which is shortened if the
+        # population sizes change too much. Returns the new spectrum, the step
+        # length used, and the order of population pairs for the next step.
+        nonlocal N, Nold, Neff, dt_old, mig, mig_old, s_new, h_new, o_new
+        nonlocal s_old, h_old, o_old, slv, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -1138,7 +1156,6 @@ def integrate_nD(
             t == 0.0
             or (Nold != N).any()
             or dt != dt_old
-            or neg == True
             or (mig != mig_old).any()
             or (s_new != s_old).any()
             or (h_new != h_old).any()
@@ -1189,28 +1206,44 @@ def integrate_nD(
                     order = _permute(order)
             else:
                 for i in range(int(split_dt)):
-                    sfs = _update_step1(sfs, Q, dims, order)
-                    for j in range(len(n)):
-                        sfs = sfs + (dt / split_dt * B[j]).dot(sfs.flatten()).reshape(
-                            n + 1
-                        )
+                    mutations = sum(
+                        (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
+                    )
+                    sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
                     sfs = _update_step2(sfs, slv, dims, order)
                     order = _permute(order)
+        Nold = N
+        dt_old = dt
+        mig_old = mig
+        s_old = s_new
+        h_old = h_new
+        o_old = o_new
+        return sfs, dt, order
 
-        if (sfs < 0).any() and adapt_dt:
-            neg = True
-            if dt > min(compute_dt(N, mig, s, h), Tmax * dt_fac) / 8.0:
-                dt *= 0.5
-            sfs = sfs_old
-
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    slv = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        dt_max = min(compute_dt(N, mig, s_new, h_new), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt, order = step(sfs, t, dt, order)
         else:
-            neg = False
-            Nold = N
-            t += dt
-            mig_old = mig
-            s_old = s_new
-            h_old = h_new
-            o_old = o_new
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt, order_full = step(sfs, t, dt, order)
+            half, _, order_half = step(sfs, t, dt / 2, order)
+            half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
+            accept, dt_adapt = next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs, order = full, order_full
+        t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)
