@@ -407,7 +407,7 @@ def integrate_nomig(
     h=None,
     overdominance=None,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -536,16 +536,12 @@ def integrate_nomig(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # One time step of length dt from time t, which is shortened if the
+        # population sizes change too much. Returns the new spectrum and the step
+        # length used.
+        nonlocal N, Nold, Neff, dt_old, s_new, h_new, o_new, s_old, h_old, o_old
+        nonlocal slv, Q
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
             if np.any(N <= 0):
@@ -634,10 +630,37 @@ def integrate_nomig(
                 sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2(sfs, slv)
         Nold = N
-        t += dt
+        dt_old = dt
         s_old = s_new
         h_old = h_new
         o_old = o_new
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    slv = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
+        dt_max = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            half, _ = step(sfs, t, dt / 2)
+            half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
+        t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)
@@ -651,7 +674,7 @@ def integrate_neutral(
     tf,
     dt_fac=0.1,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -733,16 +756,11 @@ def integrate_neutral(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # One time step of length dt from time t, which is shortened if the
+        # population sizes change too much. Returns the new spectrum and the step
+        # length used.
+        nonlocal N, Nold, Neff, dt_old, A, Di, C, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -811,6 +829,33 @@ def integrate_neutral(
                 sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
+        dt_old = dt
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    A = Di = C = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
+        dt_max = min(Integration.compute_dt(N), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            half, _ = step(sfs, t, dt / 2)
+            half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration.next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
         t += dt
 
     if finite_genome == False:

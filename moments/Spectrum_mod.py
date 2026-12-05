@@ -735,8 +735,9 @@ class Spectrum(np.ma.masked_array):
         :type Npop: list or function that returns a list
         :param tf: The total integration time in genetic units.
         :type tf: float
-        :param dt_fac: The timestep factor, default is 0.02. This parameter typically
-            does not need to be adjusted.
+        :param dt_fac: The timestep factor, default is 0.02. Each time step is at most
+            ``dt_fac`` times the integration time ``tf``. This parameter typically
+            does not need to be adjusted, but for large sample sizes see ``adapt_dt``.
         :type dt_fac: float, optional
         :param gamma: Scaled selection coefficient(s), which can be either a number
             or a vector gamma = [gamma1,...,gammap], allowing for different selection
@@ -775,7 +776,16 @@ class Spectrum(np.ma.masked_array):
             ``theta`` can be used in the reversible model in the case of symmetric
             mutation rates. In this case, ``theta`` must be set to << 1.
         :type theta: float, optional
-        :param adapt_dt: flag to allow dt correction avoiding negative entries.
+        :param adapt_dt: If True, adapt the time steps to keep the integration
+            accurate. Each step is compared with two steps of half the length, and is
+            shortened and retried when the two differ by more than about 1e-4
+            (relative to each entry); steps then lengthen again, up to the step set by
+            ``dt_fac``. This takes roughly three to seven times longer. It is likely
+            needed for large sample sizes (thousands or more) with changes in
+            population size, especially sudden reductions, where the default time
+            steps can give large errors in the low-frequency entries, and probably also
+            with strong selection or migration. Defaults to False, where the time steps
+            are set only by ``dt_fac``.
         :type adapt_dt: bool, optional
         :param finite_genome: If True, simulate under the finite-genome model with
             reversible mutations. If using this model, we can specify the forward
@@ -847,6 +857,7 @@ class Spectrum(np.ma.masked_array):
                     tf,
                     dt_fac=dt_fac,
                     theta=theta,
+                    adapt_dt=adapt_dt,
                     finite_genome=finite_genome,
                     theta_fd=theta_fd,
                     theta_bd=theta_bd,
@@ -858,6 +869,7 @@ class Spectrum(np.ma.masked_array):
                     Npop,
                     tf,
                     dt_fac=dt_fac,
+                    adapt_dt=adapt_dt,
                     gamma=gamma,
                     h=h,
                     overdominance=overdominance,
@@ -887,6 +899,7 @@ class Spectrum(np.ma.masked_array):
                         tf,
                         dt_fac=dt_fac,
                         theta=theta,
+                        adapt_dt=adapt_dt,
                         finite_genome=finite_genome,
                         theta_fd=theta_fd,
                         theta_bd=theta_bd,
@@ -898,6 +911,7 @@ class Spectrum(np.ma.masked_array):
                         Npop,
                         tf,
                         dt_fac=dt_fac,
+                        adapt_dt=adapt_dt,
                         gamma=gamma,
                         h=h,
                         overdominance=overdominance,
