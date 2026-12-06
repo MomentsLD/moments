@@ -3,6 +3,7 @@ cimport numpy as np
 from scipy.sparse import linalg, coo_matrix
 
 import Jackknife as jk
+from Jackknife cimport ThreeColumnJackknife
 
 # needed for finite genome steady state spectrum calculation
 import scipy.special as scisp
@@ -53,32 +54,19 @@ cpdef calcD(int d):
     # loop over the fs elements:
     for i in range(d):
         if i > 1:
-            data.append((i-1) * (d-i))
+            data.append(<double>(i-1) * (d-i))
             row.append(i)
             col.append(i - 1)
         if i < d - 2:
-            data.append((i+1) * (d-i-2))
+            data.append(<double>(i+1) * (d-i-2))
             col.append(i + 1)
             row.append(i)
         if i > 0 and i < d - 1:
-            data.append(-2 * i * (d-i-1))
+            data.append(-2.0 * i * (d-i-1))
             row.append(i)
             col.append(i)
 
     return coo_matrix((data, (row, col)), shape=(d, d), dtype='float').tocsc()
-
-cpdef calcD_dense(int d):
-    cdef int i
-    cdef np.ndarray[np.float64_t, ndim = 2] res = np.zeros([d, d])
-    # loop over the fs elements:
-    for i in range(d):
-        if i > 1:
-            res[i, i - 1] = (i-1) * (d-i)
-        if i < d - 2:
-            res[i, i + 1] = (i+1) * (d-i-2)
-        if i > 0 and i < d - 1:
-            res[i, i] = -2 * i * (d-i-1)
-    return res
 
 
 """
@@ -87,7 +75,7 @@ dims = n1+1
 ljk is the Jacknife array corresponding to the concerned population size,
 """
 # selection with h = 0.5
-cpdef calcS(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS(int d, ThreeColumnJackknife ljk):
     # Computes the jackknife-transformed selection matrix 1
     # for the addition of a single sample
     cdef int i, i_bis, i_ter
@@ -103,26 +91,26 @@ cpdef calcS(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
         i_bis = jk.index_bis(i, d - 1) # This picks the second jackknife index 
         i_ter = jk.index_bis(i + 1, d - 1) # This picks the third jackknife index
         # coefficients of the selection matrix
-        g1 = i * (d-i) / np.float64(d)
-        g2 = -(i+1) * (d-1-i) / np.float64(d)
+        g1 = <double>i * (d-i) / np.float64(d)
+        g2 = -<double>(i+1) * (d-1-i) / np.float64(d)
 
         if i < d - 1 and i > 0: # First deal with non-fixed variants
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                    g1 * ljk[i - 1, i_bis], g2 * ljk[i, i_ter - 1],
-                    g2 * ljk[i, i_ter - 2], g2 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                    g1 * ljk.at(i - 1, i_bis), g2 * ljk.at(i, i_ter - 1),
+                    g2 * ljk.at(i, i_ter - 2), g2 * ljk.at(i, i_ter)]
             row += 6 * [i]
             col += [i_bis, i_bis - 1, i_bis + 1,
                     i_ter, i_ter - 1, i_ter + 1]
         
         elif i == 0: # g1=0
-            data += [g2 * ljk[i, i_ter - 1],
-                     g2 * ljk[i, i_ter - 2], g2 * ljk[i, i_ter]]
+            data += [g2 * ljk.at(i, i_ter - 1),
+                     g2 * ljk.at(i, i_ter - 2), g2 * ljk.at(i, i_ter)]
             row += 3 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1]
         
         elif i == d - 1: # g2=0
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                     g1 * ljk[i - 1, i_bis]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                     g1 * ljk.at(i - 1, i_bis)]
             row += 3 * [i]
             col += [i_bis, i_bis - 1, i_bis + 1]
 
@@ -131,7 +119,7 @@ cpdef calcS(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 
 # selection with h != 0.5
-cpdef calcS2(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS2(int d, ThreeColumnJackknife ljk):
     cdef int i, i_qua, i_ter
     cdef list data, row, col
     cdef np.float64_t g1, g2
@@ -147,15 +135,15 @@ cpdef calcS2(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
         g2 = -(i+1) / np.float64(d) / (d+1.0) * (i+2) * (d-1-i)
         
         if i < d - 1:
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2],
-                     g1 * ljk[i, i_ter], g2 * ljk[i + 1, i_qua - 1],
-                     g2 * ljk[i + 1, i_qua - 2], g2 * ljk[i + 1, i_qua]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2),
+                     g1 * ljk.at(i, i_ter), g2 * ljk.at(i + 1, i_qua - 1),
+                     g2 * ljk.at(i + 1, i_qua - 2), g2 * ljk.at(i + 1, i_qua)]
             row += 6 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1,
                     i_qua, i_qua - 1, i_qua + 1]
     
         elif i == d - 1: # g2=0
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2], g1 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2), g1 * ljk.at(i, i_ter)]
             row += 3 * [i]
             col += [i_ter, i_ter - 1, i_ter + 1]
 
@@ -164,7 +152,7 @@ cpdef calcS2(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 
 # under/over-dominance
-cpdef calcUnderdominance(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcUnderdominance(int d, ThreeColumnJackknife ljk):
     cdef int i, n, i0, i1, i2
     cdef list data1, row1, col1
     cdef list data2, row2, col2
@@ -185,21 +173,21 @@ cpdef calcUnderdominance(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
         g2 = -fac * (i + 1) * (n - i + 1) * (n - i)
         if i > 0 and i < n:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [i]
             col += [i0, i0 - 1, i0 + 1,
                      i1, i1 - 1, i1 + 1]
         elif i == 0:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [i]
             col += [i1, i1 - 1, i1 + 1]
         elif i == n:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0)
             ]
             row += 3 * [i]
             col += [i0, i0 - 1, i0 + 1]
@@ -209,27 +197,41 @@ cpdef calcUnderdominance(int d, np.ndarray[np.float64_t, ndim = 2] ljk):
         g2 = -fac * (i + 1) * i * (n - i + 1)
         if i > 0 and i < n:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [i]
             col += [i2, i2 - 1, i2 + 1,
                      i1, i1 - 1, i1 + 1]
         elif i == n:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [i]
             col += [i1, i1 - 1, i1 + 1]
         elif i == 0:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2)
             ]
             row += 3 * [i]
             col += [i2, i2 - 1, i2 + 1]
     
     M = coo_matrix((data, (row, col)), shape=(d, d), dtype='float').tocsc()
     return M
+
+
+# Selection matrices depend only on the sample size, so we keep them in memory for
+# the rest of the session, keyed by the sample size n.
+_selection_cache = {}
+
+def selection_matrices(int n):
+    # Returns the matrices for additive selection, dominance, and under/over-dominance
+    if n not in _selection_cache:
+        d = n + 1
+        ljk = jk.calcJK13(n)
+        ljk2 = jk.calcJK23(n)
+        _selection_cache[n] = (calcS(d, ljk), calcS2(d, ljk2), calcUnderdominance(d, ljk2))
+    return _selection_cache[n]
 
 
 """
@@ -256,19 +258,12 @@ cpdef np.ndarray[np.float64_t] steady_state_1D(int n, float N=1.0, float gamma=0
     B[1] = n * u
 
     # matrix for drift
-    D = 1 / 4.0 / N * calcD(d)
-    # jackknife matrices
-    ljk = jk.calcJK13(int(d - 1))
-    ljk2 = jk.calcJK23(int(d - 1))
-    # matrix for selection
-    S = s * h * calcS(d, ljk)
-
-    S2 = s * (1-2.0*h) * calcS2(d, ljk2)
-
-    S3 = h * overdominance * calcUnderdominance(d, ljk2)
-
-    # matrix for migration
-    Mat = D + S + S2 + S3
+    Mat = 1 / 4.0 / N * calcD(d)
+    # Selection and dominance need the jackknife, so we
+    # only build them when they are nonzero.
+    if gamma != 0 or overdominance != 0:
+        S, S2, S3 = selection_matrices(n)
+        Mat = Mat + s * h * S + s * (1-2.0*h) * S2 + h * overdominance * S3
 
     sfs = linalg.spsolve(Mat[1:d-1, 1:d-1], -B[1:d-1])
     sfs = np.insert(sfs, 0, 0.0)

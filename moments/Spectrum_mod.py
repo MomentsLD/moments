@@ -167,13 +167,13 @@ class Spectrum(np.ma.masked_array):
             # Which entries are nonsense in the folded fs.
             where_folded_out = total_per_entry > int(total_samples / 2)
             if check_folding and not np.all(subarr.data[where_folded_out] == 0):
-                logger.warn(
+                logger.warning(
                     "Creating Spectrum with data_folded = True, but "
                     "data has non-zero values in entries which are "
                     "nonsensical for a folded Spectrum."
                 )
             if check_folding and not np.all(subarr.mask[where_folded_out]):
-                logger.warn(
+                logger.warning(
                     "Creating Spectrum with data_folded = True, but "
                     "mask is not True for all entries which are "
                     "nonsensical for a folded Spectrum."
@@ -183,7 +183,7 @@ class Spectrum(np.ma.masked_array):
             if pop_ids is None or pop_ids == data.pop_ids:
                 subarr.pop_ids = data.pop_ids
             elif pop_ids != data.pop_ids:
-                logger.warn(
+                logger.warning(
                     "Changing population labels in construction of new " "Spectrum."
                 )
                 if len(pop_ids) != subarr.ndim:
@@ -403,7 +403,7 @@ class Spectrum(np.ma.masked_array):
         orig_mask = output.mask.copy()
         orig_mask.flat[0] = orig_mask.flat[-1] = False
         if np.any(orig_mask):
-            logger.warn(
+            logger.warning(
                 "Marginalizing a Spectrum with internal masked values. "
                 "This may not be a well-defined operation."
             )
@@ -735,8 +735,9 @@ class Spectrum(np.ma.masked_array):
         :type Npop: list or function that returns a list
         :param tf: The total integration time in genetic units.
         :type tf: float
-        :param dt_fac: The timestep factor, default is 0.02. This parameter typically
-            does not need to be adjusted.
+        :param dt_fac: The timestep factor, default is 0.02. Each time step is at most
+            ``dt_fac`` times the integration time ``tf``. This parameter typically
+            does not need to be adjusted, but for large sample sizes see ``adapt_dt``.
         :type dt_fac: float, optional
         :param gamma: Scaled selection coefficient(s), which can be either a number
             or a vector gamma = [gamma1,...,gammap], allowing for different selection
@@ -775,7 +776,19 @@ class Spectrum(np.ma.masked_array):
             ``theta`` can be used in the reversible model in the case of symmetric
             mutation rates. In this case, ``theta`` must be set to << 1.
         :type theta: float, optional
-        :param adapt_dt: flag to allow dt correction avoiding negative entries.
+        :param adapt_dt: If True, we use an adaptive time-step scheme. In each
+            time step we compare the result with that of two steps of half the
+            length. We shorten and retry if, for any entry, the estimated error
+            of the step (a third of the difference between the two results) is
+            larger than 1e-4 times that entry plus 1e-8 times the largest
+            entry; steps then lengthen again if error remains small, up to the
+            step set by ``dt_fac``. Adaptive time-steps require additional
+            computations and will result in slower integration. They are likely
+            needed for large sample sizes (thousands or more) with changes in
+            population size, especially sudden reductions, where the default
+            time steps can give large errors in the low-frequency entries, and
+            probably also with strong selection or migration. Defaults to
+            False, where the time steps are set only by ``dt_fac``.
         :type adapt_dt: bool, optional
         :param finite_genome: If True, simulate under the finite-genome model with
             reversible mutations. If using this model, we can specify the forward
@@ -847,6 +860,7 @@ class Spectrum(np.ma.masked_array):
                     tf,
                     dt_fac=dt_fac,
                     theta=theta,
+                    adapt_dt=adapt_dt,
                     finite_genome=finite_genome,
                     theta_fd=theta_fd,
                     theta_bd=theta_bd,
@@ -858,6 +872,7 @@ class Spectrum(np.ma.masked_array):
                     Npop,
                     tf,
                     dt_fac=dt_fac,
+                    adapt_dt=adapt_dt,
                     gamma=gamma,
                     h=h,
                     overdominance=overdominance,
@@ -887,6 +902,7 @@ class Spectrum(np.ma.masked_array):
                         tf,
                         dt_fac=dt_fac,
                         theta=theta,
+                        adapt_dt=adapt_dt,
                         finite_genome=finite_genome,
                         theta_fd=theta_fd,
                         theta_bd=theta_bd,
@@ -898,6 +914,7 @@ class Spectrum(np.ma.masked_array):
                         Npop,
                         tf,
                         dt_fac=dt_fac,
+                        adapt_dt=adapt_dt,
                         gamma=gamma,
                         h=h,
                         overdominance=overdominance,
@@ -2384,7 +2401,7 @@ def %(method)s(self, other):
         elif self.pop_ids is None:
             newpop_ids = other.pop_ids
         elif other.pop_ids != self.pop_ids:
-            logger.warn('Arithmetic between Spectra with different pop_ids. '
+            logger.warning('Arithmetic between Spectra with different pop_ids. '
                         'Resulting pop_id may not be correct.')
     outfs = self.__class__.__new__(self.__class__, newdata, newmask, 
                                    mask_corners=False, data_folded=self.folded,
@@ -2415,7 +2432,7 @@ def %(method)s(self, other):
     _warn_if_new_nonfinite(self.data, self.mask, [data_before, other_data], "%(method)s")
     if hasattr(other, 'pop_ids') and other.pop_ids is not None\
              and other.pop_ids != self.pop_ids:
-        logger.warn('Arithmetic between Spectra with different pop_ids. '
+        logger.warning('Arithmetic between Spectra with different pop_ids. '
                     'Resulting pop_id may not be correct.')
     return self
 """ % {"method": method})

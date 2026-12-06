@@ -1,4 +1,5 @@
 import os
+import tracemalloc
 import unittest
 import numpy, numpy as np
 import moments
@@ -80,6 +81,86 @@ class ResultsTestCase(unittest.TestCase):
 
 
 class IntegrationValidityTestCase(unittest.TestCase):
+    def test_small_neutral_population_without_migration(self):
+        # Neutral populations do not use the jackknife, which needs n >= 4, so a
+        # population with a sample size of 2 works in a three-population model,
+        # also when another population is under selection. At constant size, its
+        # marginal stays at the neutral steady state theta / i, because drift and
+        # selection in the other populations do not change it.
+        for gamma in ([0, 0, 0], [0, -2, 0]):
+            fs = moments.Demographics1D.snm([22])
+            fs = fs.split(0, 2, 20).split(1, 10, 10)
+            fs.integrate([1, 1, 1], 0.1, gamma=gamma)
+            marginal = fs.marginalize([1, 2])
+            self.assertTrue(np.isclose(marginal[1], 1.0, rtol=1e-10))
+
+    def test_small_population_with_zero_migration_matrix(self):
+        # With an all-zero migration matrix and no selection, the jackknife (which
+        # needs n >= 4) is not used, so a population with a sample size of 2 works.
+        # At constant size, its marginal stays at the neutral steady state theta / i.
+        fs = moments.Demographics1D.snm([12]).split(0, 2, 10)
+        fs.integrate([1, 1], 0.1, m=[[0, 0], [0, 0]])
+        self.assertTrue(np.isclose(fs.marginalize([1])[1], 1.0, rtol=1e-10))
+
+    def test_1d_neutral_matches_marginal_of_2d(self):
+        # Without migration or selection, the marginal of a two-population SFS
+        # evolves as a one-population SFS, and the two are integrated by
+        # different code. Both populations have the same size, so that the time
+        # steps are the same.
+        nu = lambda t: [1 + 4 * t]
+        fs2 = moments.Demographics2D.snm([15, 10])
+        fs1 = fs2.marginalize([1])
+        fs1.integrate(nu, 0.2)
+        fs2.integrate(lambda t: nu(t) * 2, 0.2)
+        # The first entry of the 2D marginal also counts mutations in the second
+        # population, which does not affect the polymorphic entries
+        marginal = fs2.marginalize([1])
+        self.assertTrue(
+            np.allclose(marginal.data[1:-1], fs1.data[1:-1], rtol=1e-12, atol=0)
+        )
+
+    def test_1d_neutral_large_sample_memory(self):
+        # A single population is integrated without building any (n + 1) x
+        # (n + 1) matrix, so memory grows linearly with the sample size (#111)
+        n = 4000
+        fs = moments.Demographics1D.snm([n])
+        tracemalloc.start()
+        try:
+            fs.integrate([2.0], 0.01)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # one dense (n + 1) x (n + 1) float64 matrix would take 128 MB
+        self.assertLess(peak, 16 * 1024**2)
+
+    def test_2d_neutral_large_sample_memory(self):
+        # Two populations without migration or selection are integrated without
+        # building any dense (n + 1) x (n + 1) matrix, so one large sample size does
+        # not need memory that grows with its square.
+        fs = moments.Demographics1D.snm([2010]).split(0, 2000, 10)
+        tracemalloc.start()
+        try:
+            fs.integrate([1, 2], 0.05)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        # one dense 2001 x 2001 float64 matrix would take 32 MB
+        self.assertLess(peak, 16 * 1024**2)
+
+    def test_2d_neutral_matches_integrate_nomig(self):
+        # Without migration or selection, integrate_neutral and integrate_nomig
+        # take the same time steps but solve them with different code (tridiagonal
+        # solves and sparse LU factorizations), so they agree to rounding error,
+        # with constant and changing population sizes.
+        for ns in ([10, 14], [30, 6]):
+            for nu in ([1, 2], lambda t: [1 + 2 * t, 0.5 + t]):
+                fs = moments.Demographics1D.snm([sum(ns)]).split(0, *ns)
+                neutral = moments.Integration_nomig.integrate_neutral(fs.data, nu, 0.1)
+                nomig = moments.Integration_nomig.integrate_nomig(fs.data, nu, 0.1)
+                self.assertTrue(
+                    np.allclose(neutral.data, nomig.data, rtol=1e-12, atol=0)
+                )
+
     def test_negative_integration_time(self):
         fs = moments.Demographics1D.snm([20])
         with self.assertRaises(ValueError):
@@ -167,7 +248,8 @@ class TimeDependentSelection(unittest.TestCase):
         gamma_func = lambda t: gamma1 if t < T1 else gamma2
         nu_func = lambda t: [nu1] if t < T1 else [nu2]
         fs2 = moments.Spectrum(moments.LinearSystem_1D.steady_state_1D(n))
-        fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, dt_fac=0.005)
+        with self.assertWarns(UserWarning):
+            fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, dt_fac=0.005)
 
         self.assertTrue(np.allclose(fs, fs2))
 
@@ -180,7 +262,8 @@ class TimeDependentSelection(unittest.TestCase):
         fs.integrate([nu1], T1, gamma=gamma1, h=h1, dt_fac=0.005)
         fs.integrate([nu2], T2, gamma=gamma2, h=h2, dt_fac=0.005)
         fs2 = moments.Spectrum(moments.LinearSystem_1D.steady_state_1D(n))
-        fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, h=h_func, dt_fac=0.005)
+        with self.assertWarns(UserWarning):
+            fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, h=h_func, dt_fac=0.005)
 
         self.assertTrue(np.allclose(fs, fs2))
 

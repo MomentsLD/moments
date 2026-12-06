@@ -111,6 +111,19 @@ def _get_deme_map(builder):
     return deme_map
 
 
+def _get_epoch_value(epoch, attribute):
+    """
+    An attribute of an epoch in the graph dict. An end_size that the graph leaves out
+    equals the epoch's start_size, as in the Demes specification. demes.dump leaves
+    out end sizes equal to start sizes, so this lets an options file refer to the end
+    size of a constant-size epoch (for example, with one parameter for its start and
+    end sizes) in graphs written by optimize().
+    """
+    if attribute == "end_size" and "end_size" not in epoch and "start_size" in epoch:
+        return epoch["start_size"]
+    return epoch[attribute]
+
+
 def _get_value(builder, values):
     """
     If there are more than one, check that they are equal.
@@ -131,9 +144,10 @@ def _get_value(builder, values):
                             for k2, attribute in value["demes"][deme][k1].items():
                                 try:
                                     inputs.append(
-                                        builder["demes"][deme_map[deme]][k1][k2][
-                                            attribute
-                                        ]
+                                        _get_epoch_value(
+                                            builder["demes"][deme_map[deme]][k1][k2],
+                                            attribute,
+                                        )
                                     )
                                 except:
                                     raise ValueError(
@@ -773,6 +787,8 @@ def _get_godambe(
     all_boot_uL=None,
     log=False,
     just_hess=False,
+    side=None,
+    scale=None,
 ):
     # taken and adapted from moments.Godambe, to include bootstraps over uL
     ns = data.sample_sizes
@@ -789,43 +805,20 @@ def _get_godambe(
         fs = sfs_cache[key]
         return moments.Inference.ll(fs, data)
 
-    def log_func(logparams, data, uL=None):
-        return func(np.exp(logparams), data, uL=uL)
-
-    # First calculate the observed hessian
-    if not log:
-        hess = -moments.Godambe.get_hess(func, p0, eps, args=[data, uL])
-    else:
-        hess = -moments.Godambe.get_hess(log_func, np.log(p0), eps, args=[data, uL])
-
-    if just_hess:
-        return hess
-
-    # Now the expectation of J over the bootstrap data
-    J = np.zeros((len(p0), len(p0)))
-    # cU is a column vector
-    cU = np.zeros((len(p0), 1))
     if all_boot_uL is None:
         all_boot_uL = [uL for _ in all_boot]
-    for ii, (boot, uL) in enumerate(zip(all_boot, all_boot_uL)):
-        boot = moments.Spectrum(boot)
-        if not log:
-            grad_temp = moments.Godambe._get_grad(func, p0, eps, args=[boot, uL])
-        else:
-            grad_temp = moments.Godambe._get_grad(
-                log_func, np.log(p0), eps, args=[boot, uL]
-            )
-
-        J_temp = np.outer(grad_temp, grad_temp)
-        J = J + J_temp
-        cU = cU + grad_temp
-    J = J / len(all_boot)
-    cU = cU / len(all_boot)
-
-    # G = H*J^-1*H
-    J_inv = np.linalg.inv(J)
-    godambe = np.dot(np.dot(hess, J_inv), hess)
-    return godambe, hess, J, cU
+    return moments.Godambe._godambe_matrices(
+        func,
+        p0,
+        [data, uL],
+        list(zip(all_boot, all_boot_uL)),
+        lambda boot: [moments.Spectrum(boot[0]), boot[1]],
+        eps,
+        log,
+        just_hess,
+        side=side,
+        scale=scale,
+    )
 
 
 def uncerts(
@@ -922,7 +915,7 @@ def uncerts(
     )
 
     if verbose > 0:
-        exp_num_calls = moments.LD.Godambe._expected_number_of_calls(p0)
+        exp_num_calls = moments.Godambe._expected_number_of_calls(p0)
         output_stream.write(
             "Expected number of function calls: " + str(exp_num_calls) + os.linesep
         )
@@ -1087,6 +1080,25 @@ def compute_bin_stats(g, sampled_demes, sample_times=None, rs=None):
     return model
 
 
+def _expected_ld(g, pop_ids, rs, normalization, statistics=None):
+    """
+    The expected LD statistics for a graph, as the data are processed: averaged over
+    recombination bins (edges ``rs``), normalized by the population
+    ``normalization``, and with the normalizing statistics removed, keeping only
+    ``statistics`` if given. ``pop_ids`` may include ancient samples (see
+    ``_get_sampled_demes_and_times``).
+    """
+    sampled_demes, sample_times = _get_sampled_demes_and_times(pop_ids, g)
+    model = compute_bin_stats(g, sampled_demes, sample_times=sample_times, rs=rs)
+    norm_idx = pop_ids.index(normalization)
+    model = moments.LD.Inference.sigmaD2(model, normalization=norm_idx)
+    if statistics is None:
+        return moments.LD.Inference.remove_normalized_lds(model, normalization=norm_idx)
+    return moments.LD.Inference.remove_nonpresent_statistics(
+        model, statistics=statistics
+    )
+
+
 def _object_func_LD(
     params,
     means,
@@ -1124,26 +1136,7 @@ def _object_func_LD(
         _warn_invalid_graph(run_state if run_state is not None else {}, err)
         return -_out_of_bounds_val
 
-    # compute LD stats
-    sampled_demes = pop_ids
-
-    # handle ancient samples, which have pop ids "{deme}_sampled_{gen}_{frac_gen}"
-    input_sampled_demes, sample_times = _get_sampled_demes_and_times(sampled_demes, g)
-
-    model = compute_bin_stats(g, input_sampled_demes, sample_times=sample_times, rs=rs)
-
-    # normalize statistics based on normalization population
-    norm_idx = pop_ids.index(normalization)
-    model = moments.LD.Inference.sigmaD2(model, normalization=norm_idx)
-    if statistics is None:
-        model = moments.LD.Inference.remove_normalized_lds(
-            model, normalization=norm_idx
-        )
-    else:
-        model = moments.LD.Inference.remove_nonpresent_statistics(
-            model, statistics=statistics
-        )
-
+    model = _expected_ld(g, pop_ids, rs, normalization, statistics)
     LL = moments.LD.Inference.ll_over_bins(means, model, varcovs)
 
     # treat a failed likelihood evaluation like an out-of-bounds parameter, so the
@@ -1390,6 +1383,8 @@ def _get_godambe_LD(
     eps,
     log=False,
     just_hess=False,
+    side=None,
+    scale=None,
 ):
     # Cache the LD statistics computed for the hessian and J, which reuse
     # parameter values. The cache is local to this call, since the statistics
@@ -1403,44 +1398,18 @@ def _get_godambe_LD(
         y = ld_cache[key]
         return moments.LD.Inference.ll_over_bins(means, y, varcovs)
 
-    def log_func(logparams, means, varcovs):
-        return func(np.exp(logparams), means, varcovs)
-
-    # First calculate the observed hessian
-    if not log:
-        hess = -moments.LD.Godambe._get_hess(func, p0, eps, args=[means, varcovs])
-    else:
-        hess = -moments.LD.Godambe._get_hess(
-            log_func, np.log(p0), eps, args=[means, varcovs], log=True
-        )
-
-    if just_hess:
-        return hess
-
-    # Now the expectation of J over the bootstrap data
-    J = np.zeros((len(p0), len(p0)))
-    # cU is a column vector
-    cU = np.zeros((len(p0), 1))
-    for bs_ms in all_boot:
-        # boot = LDstats(boot)
-        if not log:
-            grad_temp = moments.LD.Godambe._get_grad(
-                func, p0, eps, args=[bs_ms, varcovs]
-            )
-        else:
-            grad_temp = moments.LD.Godambe._get_grad(
-                log_func, np.log(p0), eps, args=[bs_ms, varcovs], log=True
-            )
-        J_temp = np.outer(grad_temp, grad_temp)
-        J = J + J_temp
-        cU = cU + grad_temp
-    J = J / len(all_boot)
-    cU = cU / len(all_boot)
-
-    # G = H*J^-1*H
-    J_inv = np.linalg.inv(J)
-    godambe = np.dot(np.dot(hess, J_inv), hess)
-    return godambe, hess, J, cU
+    return moments.Godambe._godambe_matrices(
+        func,
+        p0,
+        [means, varcovs],
+        all_boot,
+        lambda bs_ms: [bs_ms, varcovs],
+        eps,
+        log,
+        just_hess,
+        side=side,
+        scale=scale,
+    )
 
 
 def uncerts_LD(
@@ -1538,7 +1507,7 @@ def uncerts_LD(
     )
 
     if verbose > 0:
-        exp_num_calls = moments.LD.Godambe._expected_number_of_calls(p0)
+        exp_num_calls = moments.Godambe._expected_number_of_calls(p0)
         output_stream.write(
             "Expected number of function calls: " + str(exp_num_calls) + os.linesep
         )
@@ -1557,23 +1526,7 @@ def uncerts_LD(
 
         # update the builder dict, then compute LD
         builder, g = _build_graph_for_uncerts(builder, options, params)
-
-        sampled_demes = pop_ids
-        # handle ancient samples, which have pop ids "{deme}_sampled_{gen}_{frac_gen}"
-        input_sampled_demes, sample_times = _get_sampled_demes_and_times(
-            sampled_demes, g
-        )
-
-        model = compute_bin_stats(
-            g, input_sampled_demes, sample_times=sample_times, rs=rs
-        )
-
-        # normalize statistics based on normalization population
-        norm_idx = pop_ids.index(normalization)
-        model = moments.LD.Inference.sigmaD2(model, normalization=norm_idx)
-        model = moments.LD.Inference.remove_nonpresent_statistics(
-            model, statistics=statistics
-        )
+        model = _expected_ld(g, pop_ids, rs, normalization, statistics)
 
         if (verbose > 0) and (func_calls % verbose == 0):
             if func_calls == 1:

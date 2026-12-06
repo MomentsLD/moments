@@ -3,6 +3,7 @@ cimport numpy as np
 from scipy.sparse import coo_matrix
 
 import Jackknife as jk
+from Jackknife cimport ThreeColumnJackknife
 
 """
 Functions to build the matrices we need for the linear system
@@ -137,7 +138,7 @@ ljk is the Jacknife array corresponding to the concerned population size:
 s and h are the coefficients for selection and dominance in the concerned population.
 """
 # selection along the first dimension with h1 = 0.5
-cpdef calcS_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS_1(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, i, j, k, i_bis, i_ter
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -155,26 +156,26 @@ cpdef calcS_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
         i_bis = jk.index_bis(i, d1 - 1)
         i_ter = jk.index_bis(i + 1, d1 - 1)
         # coefficients
-        g1 = i * (d1-i) / np.float64(d1)
-        g2 = -(i+1) * (d1-1-i) / np.float64(d1)
+        g1 = <double>i * (d1-i) / np.float64(d1)
+        g2 = -<double>(i+1) * (d1-1-i) / np.float64(d1)
         if i < d1 - 1:
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                    g1 * ljk[i - 1, i_bis], g2 * ljk[i, i_ter - 1],
-                    g2 * ljk[i, i_ter - 2], g2 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                    g1 * ljk.at(i - 1, i_bis), g2 * ljk.at(i, i_ter - 1),
+                    g2 * ljk.at(i, i_ter - 2), g2 * ljk.at(i, i_ter)]
             row += 6 * [k]
             col += [i_bis*d2 + j, (i_bis-1)*d2 + j, (i_bis+1)*d2 + j,
                     i_ter*d2 + j, (i_ter-1)*d2 + j, (i_ter+1)*d2 + j]
             
         if i == d1 - 1: # g2=0
-            data += [g1 * ljk[i - 1, i_bis - 1], g1 * ljk[i - 1, i_bis - 2],
-                     g1 * ljk[i - 1, i_bis]]
+            data += [g1 * ljk.at(i - 1, i_bis - 1), g1 * ljk.at(i - 1, i_bis - 2),
+                     g1 * ljk.at(i - 1, i_bis)]
             row += 3 * [k]
             col += [i_bis*d2 + j, (i_bis-1)*d2 + j, (i_bis+1)*d2 + j]
 
     return coo_matrix((data, (row, col)), shape=(d, d), dtype='float').tocsc()
 
 # selection along the second dimension with h2 = 0.5
-cpdef calcS_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS_2(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d2, i, j, k, j_bis, j_ter
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -191,19 +192,19 @@ cpdef calcS_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
         j_bis = jk.index_bis(j, d2 - 1)
         j_ter = jk.index_bis(j + 1, d2 - 1)
         # coefficients
-        g1 = j * (d2-j) / np.float64(d2)
-        g2 = -(j+1) * (d2-1-j) / np.float64(d2)
+        g1 = <double>j * (d2-j) / np.float64(d2)
+        g2 = -<double>(j+1) * (d2-1-j) / np.float64(d2)
         if j < d2 - 1:
-            data += [g1 * ljk[j - 1, j_bis - 1], g1 * ljk[j - 1, j_bis - 2],
-                    g1 * ljk[j - 1, j_bis], g2 * ljk[j, j_ter - 1],
-                    g2 * ljk[j, j_ter - 2], g2 * ljk[j, j_ter]]
+            data += [g1 * ljk.at(j - 1, j_bis - 1), g1 * ljk.at(j - 1, j_bis - 2),
+                    g1 * ljk.at(j - 1, j_bis), g2 * ljk.at(j, j_ter - 1),
+                    g2 * ljk.at(j, j_ter - 2), g2 * ljk.at(j, j_ter)]
             row += 6 * [k]
             col += [i*d2 + j_bis, i*d2 + j_bis - 1, i*d2 + j_bis + 1,
                     i*d2 + j_ter, i*d2 + j_ter - 1, i*d2 + j_ter + 1]
             
         if j == d2 - 1: # g2=0
-            data += [g1 * ljk[j - 1, j_bis - 1], g1 * ljk[j - 1, j_bis - 2],
-                     g1 * ljk[j - 1, j_bis]]
+            data += [g1 * ljk.at(j - 1, j_bis - 1), g1 * ljk.at(j - 1, j_bis - 2),
+                     g1 * ljk.at(j - 1, j_bis)]
             row += 3 * [k]
             col += [i*d2 + j_bis, i*d2 + j_bis - 1, i*d2 + j_bis + 1]
 
@@ -211,7 +212,7 @@ cpdef calcS_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 # selection along the first dimension, part related to h1 != 0.5
 # ljk is a 2-jumps jackknife
-cpdef calcS2_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS2_1(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, k, i, j, i_ter, i_qua
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -231,16 +232,16 @@ cpdef calcS2_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
         g2 = -(i+1) / np.float64(d1) / (d1+1) * (i+2) * (d1-1-i)
 
         if i < d1 - 1:
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2],
-                    g1 * ljk[i, i_ter], g2 * ljk[i + 1, i_qua - 1],
-                    g2 * ljk[i + 1, i_qua - 2], g2 * ljk[i + 1, i_qua]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2),
+                    g1 * ljk.at(i, i_ter), g2 * ljk.at(i + 1, i_qua - 1),
+                    g2 * ljk.at(i + 1, i_qua - 2), g2 * ljk.at(i + 1, i_qua)]
             row += 6 * [k]
             col += [i_ter*d2 + j, (i_ter-1)*d2 + j, (i_ter+1)*d2 + j,
                     i_qua*d2 + j, (i_qua-1)*d2 + j, (i_qua+1)*d2 + j]
             
         if i == d1 - 1: # g2=0
-            data += [g1 * ljk[i, i_ter - 1], g1 * ljk[i, i_ter - 2],
-                     g1 * ljk[i, i_ter]]
+            data += [g1 * ljk.at(i, i_ter - 1), g1 * ljk.at(i, i_ter - 2),
+                     g1 * ljk.at(i, i_ter)]
             row += 3 * [k]
             col += [i_ter*d2 + j, (i_ter-1)*d2 + j, (i_ter+1)*d2 + j]
 
@@ -248,7 +249,7 @@ cpdef calcS2_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 # selection along the second dimension, part related to h2 != 0.5
 # ljk is a 2-jumps jackknife
-cpdef calcS2_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcS2_2(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, k, i, j, j_ter, j_qua
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -268,16 +269,16 @@ cpdef calcS2_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
         g2 = -(j+1) / np.float64(d2) / (d2+1) * (j+2) * (d2-1-j)
 
         if j < d2 - 1:
-            data += [g1 * ljk[j, j_ter - 1], g1 * ljk[j, j_ter - 2],
-                    g1 * ljk[j, j_ter], g2 * ljk[j + 1, j_qua - 1],
-                    g2 * ljk[j + 1, j_qua - 2], g2 * ljk[j + 1, j_qua]]
+            data += [g1 * ljk.at(j, j_ter - 1), g1 * ljk.at(j, j_ter - 2),
+                    g1 * ljk.at(j, j_ter), g2 * ljk.at(j + 1, j_qua - 1),
+                    g2 * ljk.at(j + 1, j_qua - 2), g2 * ljk.at(j + 1, j_qua)]
             row += 6 * [k]
             col += [i*d2 + j_ter, i*d2 + j_ter - 1, i*d2 + j_ter + 1,
                     i*d2 + j_qua, i*d2 + j_qua - 1, i*d2 + j_qua + 1]
             
         if j == d2 - 1: # g2=0
-            data += [g1 * ljk[j, j_ter - 1], g1 * ljk[j, j_ter - 2],
-                     g1 * ljk[j, j_ter]]
+            data += [g1 * ljk.at(j, j_ter - 1), g1 * ljk.at(j, j_ter - 2),
+                     g1 * ljk.at(j, j_ter)]
             row += 3 * [k]
             col += [i*d2 + j_ter, i*d2 + j_ter - 1, i*d2 + j_ter + 1]
 
@@ -285,7 +286,7 @@ cpdef calcS2_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
 
 
 # over and under dominance
-cpdef calcUnderdominance_1(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk):
+cpdef calcUnderdominance_1(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d2, k, i, j, i0, i1, i2
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -309,21 +310,21 @@ cpdef calcUnderdominance_1(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk
         g2 = -fac * (i + 1) * (d1 - i) * (d1 - i - 1)
         if i > 0 and i < d1 - 1:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [k]
             col += [i0 * d2 + j, (i0 - 1) * d2 + j, (i0 + 1) * d2 + j,
                     i1 * d2 + j, (i1 - 1) * d2 + j, (i1 + 1) * d2 + j]
         elif i == 0:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [k]
             col += [i1 * d2 + j, (i1 - 1) * d2 + j, (i1 + 1) * d2 + j]
         elif i == d1 - 1:
             data += [
-                g1 * ljk[i - 1, i0 - 1], g1 * ljk[i - 1, i0 - 2], g1 * ljk[i - 1, i0]
+                g1 * ljk.at(i - 1, i0 - 1), g1 * ljk.at(i - 1, i0 - 2), g1 * ljk.at(i - 1, i0)
             ]
             row += 3 * [k]
             col += [i0 * d2 + j, (i0 - 1) * d2 + j, (i0 + 1) * d2 + j]
@@ -333,21 +334,21 @@ cpdef calcUnderdominance_1(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk
         g2 = -fac * (i + 1) * i * (d1 - i)
         if i > 0 and i < d1 - 1:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2],
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2),
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 6 * [k]
             col += [i2 * d2 + j, (i2 - 1) * d2 + j, (i2 + 1) * d2 + j,
                     i1 * d2 + j, (i1 - 1) * d2 + j, (i1 + 1) * d2 + j]
         elif i == d1 - 1:
             data += [
-                g2 * ljk[i, i1 - 1], g2 * ljk[i, i1 - 2], g2 * ljk[i, i1]
+                g2 * ljk.at(i, i1 - 1), g2 * ljk.at(i, i1 - 2), g2 * ljk.at(i, i1)
             ]
             row += 3 * [k]
             col += [i1 * d2 + j, (i1 - 1) * d2 + j, (i1 + 1) * d2 + j]
         elif i == 0:
             data += [
-                g1 * ljk[i + 1, i2 - 1], g1 * ljk[i + 1, i2 - 2], g1 * ljk[i + 1, i2]
+                g1 * ljk.at(i + 1, i2 - 1), g1 * ljk.at(i + 1, i2 - 2), g1 * ljk.at(i + 1, i2)
             ]
             row += 3 * [k]
             col += [i2 * d2 + j, (i2 - 1) * d2 + j, (i2 + 1) * d2 + j]
@@ -356,7 +357,7 @@ cpdef calcUnderdominance_1(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk
     return M
 
 
-cpdef calcUnderdominance_2(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk):
+cpdef calcUnderdominance_2(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d2, k, i, j, i0, i1, i2
     cdef np.float64_t g1, g2
     cdef list data, row, col
@@ -380,21 +381,21 @@ cpdef calcUnderdominance_2(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk
         g2 = -fac * (j + 1) * (d2 - j) * (d2 - j - 1)
         if j > 0 and j < d2 - 1:
             data += [
-                g1 * ljk[j - 1, j0 - 1], g1 * ljk[j - 1, j0 - 2], g1 * ljk[j - 1, j0],
-                g2 * ljk[j, j1 - 1], g2 * ljk[j, j1 - 2], g2 * ljk[j, j1]
+                g1 * ljk.at(j - 1, j0 - 1), g1 * ljk.at(j - 1, j0 - 2), g1 * ljk.at(j - 1, j0),
+                g2 * ljk.at(j, j1 - 1), g2 * ljk.at(j, j1 - 2), g2 * ljk.at(j, j1)
             ]
             row += 6 * [k]
             col += [i * d2 + j0, i * d2 + (j0 - 1), i * d2 + (j0 + 1),
                     i * d2 + j1, i * d2 + (j1 - 1), i * d2 + (j1 + 1)]
         elif j == 0:
             data += [
-                g2 * ljk[j, j1 - 1], g2 * ljk[j, j1 - 2], g2 * ljk[j, j1]
+                g2 * ljk.at(j, j1 - 1), g2 * ljk.at(j, j1 - 2), g2 * ljk.at(j, j1)
             ]
             row += 3 * [k]
             col += [i * d2 + j1, i * d2 + (j1 - 1), i * d2 + (j1 + 1)]
         elif j == d2 - 1:
             data += [
-                g1 * ljk[j - 1, j0 - 1], g1 * ljk[j - 1, j0 - 2], g1 * ljk[j - 1, j0]
+                g1 * ljk.at(j - 1, j0 - 1), g1 * ljk.at(j - 1, j0 - 2), g1 * ljk.at(j - 1, j0)
             ]
             row += 3 * [k]
             col += [i * d2 + j0, i * d2 + (j0 - 1), i * d2 + (j0 + 1)]
@@ -404,21 +405,21 @@ cpdef calcUnderdominance_2(np.ndarray dims, np.ndarray[np.float64_t, ndim=2] ljk
         g2 = -fac * (j + 1) * j * (d2 - j)
         if j > 0 and j < d2 - 1:
             data += [
-                g1 * ljk[j + 1, j2 - 1], g1 * ljk[j + 1, j2 - 2], g1 * ljk[j + 1, j2],
-                g2 * ljk[j, j1 - 1], g2 * ljk[j, j1 - 2], g2 * ljk[j, j1]
+                g1 * ljk.at(j + 1, j2 - 1), g1 * ljk.at(j + 1, j2 - 2), g1 * ljk.at(j + 1, j2),
+                g2 * ljk.at(j, j1 - 1), g2 * ljk.at(j, j1 - 2), g2 * ljk.at(j, j1)
             ]
             row += 6 * [k]
             col += [i * d2 + j2, i * d2 + (j2 - 1), i * d2 + (j2 + 1),
                     i * d2 + j1, i * d2 + (j1 - 1), i * d2 + (j1 + 1)]
         elif j == d2 - 1:
             data += [
-                g2 * ljk[j, j1 - 1], g2 * ljk[j, j1 - 2], g2 * ljk[j, j1]
+                g2 * ljk.at(j, j1 - 1), g2 * ljk.at(j, j1 - 2), g2 * ljk.at(j, j1)
             ]
             row += 3 * [k]
             col += [i * d2 + j1, i * d2 + (j1 - 1), i * d2 + (j1 + 1)]
         elif j == 0:
             data += [
-                g1 * ljk[j + 1, j2 - 1], g1 * ljk[j + 1, j2 - 2], g1 * ljk[j + 1, j2]
+                g1 * ljk.at(j + 1, j2 - 1), g1 * ljk.at(j + 1, j2 - 2), g1 * ljk.at(j + 1, j2)
             ]
             row += 3 * [k]
             col += [i * d2 + j2, i * d2 + (j2 - 1), i * d2 + (j2 + 1)]
@@ -434,9 +435,9 @@ ljk is the Jacknife array corresponding to the concerned population size:
     ljk=ljk(pop2) in calcM1 and ljk=ljk(pop1) in calcM2
 m is the migration rate: m=m12 in calcM1 and m=m21 in calcM2
 """
-cpdef calcM_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcM_1(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, i, j, k, i_ter
-    cdef np.float64_t c, coeff1, coef2, coeff3
+    cdef np.float64_t c, coeff1, coeff2, coeff3
     cdef list data, row, col
     # number of degrees of freedom
     d = int(np.prod(dims))
@@ -465,49 +466,49 @@ cpdef calcM_1(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
             col.append(k + d2)
                 
         if j < d2 - 1:
-            data += [coeff1 * ljk[j, j_ter - 2], coeff1 * ljk[j, j_ter - 1],
-                     coeff1 * ljk[j, j_ter]]
+            data += [coeff1 * ljk.at(j, j_ter - 2), coeff1 * ljk.at(j, j_ter - 1),
+                     coeff1 * ljk.at(j, j_ter)]
             row += 3 * [k]
             col += [i*d2 + j_ter - 1, i*d2 + j_ter, i*d2 + j_ter + 1]
             if i > 0:
-                data +=[coeff2 * ljk[j, j_ter - 2], coeff2 * ljk[j, j_ter - 1],
-                        coeff2 * ljk[j, j_ter]]
+                data +=[coeff2 * ljk.at(j, j_ter - 2), coeff2 * ljk.at(j, j_ter - 1),
+                        coeff2 * ljk.at(j, j_ter)]
                 row += 3 * [k]
                 col += [(i-1)*d2 + j_ter - 1, (i-1)*d2 + j_ter, (i-1)*d2 + j_ter + 1]
             if i < d1 - 1:
-                data += [coeff3 * ljk[j, j_ter - 2], coeff3 * ljk[j, j_ter - 1],
-                         coeff3 * ljk[j, j_ter]]
+                data += [coeff3 * ljk.at(j, j_ter - 2), coeff3 * ljk.at(j, j_ter - 1),
+                         coeff3 * ljk.at(j, j_ter)]
                 row += 3 * [k]
                 col += [(i+1)*d2 + j_ter - 1, (i+1)*d2 + j_ter, (i+1)*d2 + j_ter + 1]
             
         elif j == d2 - 1:
-            data += [coeff1, -coeff1 / d2 * ljk[j - 1, j_ter - 2],
-                    -coeff1 / d2 * ljk[j - 1, j_ter - 1],
-                    -coeff1 / d2 * ljk[j - 1, j_ter]]
+            data += [coeff1, -coeff1 / d2 * ljk.at(j - 1, j_ter - 2),
+                    -coeff1 / d2 * ljk.at(j - 1, j_ter - 1),
+                    -coeff1 / d2 * ljk.at(j - 1, j_ter)]
             row += 4 * [k]
             col += [k, i*d2 + j_ter - 1, i*d2 + j_ter, i*d2 + j_ter + 1]
                              
             if i > 0:
-                data += [coeff2, -coeff2 / d2 * ljk[j - 1, j_ter - 2],
-                        -coeff2 / d2 * ljk[j - 1, j_ter - 1],
-                        -coeff2 / d2 * ljk[j - 1, j_ter]]
+                data += [coeff2, -coeff2 / d2 * ljk.at(j - 1, j_ter - 2),
+                        -coeff2 / d2 * ljk.at(j - 1, j_ter - 1),
+                        -coeff2 / d2 * ljk.at(j - 1, j_ter)]
                 row += 4 * [k]
                 col += [k - d2, (i-1)*d2 + j_ter - 1,
                         (i-1)*d2 + j_ter, (i-1)*d2 + j_ter + 1]
                                      
             if i < d1 - 1:
-                data += [coeff3, -coeff3 / d2 * ljk[j - 1, j_ter - 2],
-                        -coeff3 / d2 * ljk[j - 1, j_ter - 1],
-                        -coeff3 / d2 * ljk[j - 1, j_ter]]
+                data += [coeff3, -coeff3 / d2 * ljk.at(j - 1, j_ter - 2),
+                        -coeff3 / d2 * ljk.at(j - 1, j_ter - 1),
+                        -coeff3 / d2 * ljk.at(j - 1, j_ter)]
                 row += 4 * [k]
                 col += [k + d2, (i+1)*d2 + j_ter - 1,
                         (i+1)*d2 + j_ter, (i+1)*d2 + j_ter + 1]
     
     return coo_matrix((data, (row, col)), shape=(d, d), dtype='float').tocsc()
 
-cpdef calcM_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
+cpdef calcM_2(np.ndarray dims, ThreeColumnJackknife ljk):
     cdef int d, d1, d2, i, j, k, i_ter
-    cdef np.float64_t c, coeff1, coef2, coeff3
+    cdef np.float64_t c, coeff1, coeff2, coeff3
     cdef list data, row, col
     # number of degrees of freedom
     d = int(np.prod(dims))
@@ -536,40 +537,40 @@ cpdef calcM_2(np.ndarray dims, np.ndarray[np.float64_t, ndim = 2] ljk):
             col.append(k + 1)
                 
         if i < d1 - 1:
-            data += [coeff1 * ljk[i, i_ter - 2], coeff1 * ljk[i, i_ter - 1],
-                     coeff1 * ljk[i, i_ter]]
+            data += [coeff1 * ljk.at(i, i_ter - 2), coeff1 * ljk.at(i, i_ter - 1),
+                     coeff1 * ljk.at(i, i_ter)]
             row += 3 * [k]
             col += [(i_ter-1)*d2 + j, i_ter*d2 + j, (i_ter+1)*d2 + j]
             if j > 0:
-                data +=[coeff2 * ljk[i, i_ter - 2], coeff2 * ljk[i, i_ter - 1],
-                        coeff2 * ljk[i, i_ter]]
+                data +=[coeff2 * ljk.at(i, i_ter - 2), coeff2 * ljk.at(i, i_ter - 1),
+                        coeff2 * ljk.at(i, i_ter)]
                 row += 3 * [k]
                 col += [(i_ter-1)*d2 + j - 1, i_ter*d2 + j - 1, (i_ter+1)*d2 + j - 1]
             if j < d2 - 1:
-                data += [coeff3 * ljk[i, i_ter - 2], coeff3 * ljk[i, i_ter - 1],
-                         coeff3 * ljk[i, i_ter]]
+                data += [coeff3 * ljk.at(i, i_ter - 2), coeff3 * ljk.at(i, i_ter - 1),
+                         coeff3 * ljk.at(i, i_ter)]
                 row += 3 * [k]
                 col += [(i_ter-1)*d2 + j + 1, i_ter*d2 + j + 1, (i_ter+1)*d2 + j + 1]
             
         elif i == d1 - 1:
-            data += [coeff1, -coeff1 / d1 * ljk[i - 1, i_ter - 2],
-                    -coeff1 / d1 * ljk[i - 1, i_ter - 1],
-                    -coeff1 / d1 * ljk[i - 1, i_ter]]
+            data += [coeff1, -coeff1 / d1 * ljk.at(i - 1, i_ter - 2),
+                    -coeff1 / d1 * ljk.at(i - 1, i_ter - 1),
+                    -coeff1 / d1 * ljk.at(i - 1, i_ter)]
             row += 4 * [k]
             col += [k, (i_ter-1)*d2 + j, i_ter*d2 + j, (i_ter+1)*d2 + j]
                              
             if j > 0:
-                data += [coeff2, -coeff2 / d1 * ljk[i - 1, i_ter - 2],
-                        -coeff2 / d1 * ljk[i - 1, i_ter - 1],
-                        -coeff2 / d1 * ljk[i - 1, i_ter]]
+                data += [coeff2, -coeff2 / d1 * ljk.at(i - 1, i_ter - 2),
+                        -coeff2 / d1 * ljk.at(i - 1, i_ter - 1),
+                        -coeff2 / d1 * ljk.at(i - 1, i_ter)]
                 row += 4 * [k]
                 col += [k - 1, (i_ter-1)*d2 + j - 1,
                         i_ter*d2 + j - 1, (i_ter+1)*d2 + j - 1]
                                      
             if j < d2 - 1:
-                data += [coeff3, -coeff3 / d1 * ljk[i - 1, i_ter - 2],
-                        -coeff3 / d1 * ljk[i - 1, i_ter - 1],
-                        -coeff3 / d1 * ljk[i - 1, i_ter]]
+                data += [coeff3, -coeff3 / d1 * ljk.at(i - 1, i_ter - 2),
+                        -coeff3 / d1 * ljk.at(i - 1, i_ter - 1),
+                        -coeff3 / d1 * ljk.at(i - 1, i_ter)]
                 row += 4 * [k]
                 col += [k + 1, (i_ter-1)*d2 + j + 1,
                         i_ter*d2 + j + 1, (i_ter+1)*d2 + j + 1]

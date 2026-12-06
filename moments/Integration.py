@@ -2,10 +2,10 @@ import numpy as np
 import scipy as sp
 from scipy.sparse import linalg
 import copy
+import warnings
 import moments.Spectrum_mod
 from . import Numerics
 import Jackknife as jk
-import LinearSystem_1D as ls1
 import LinearSystem_2D as ls2
 from . import Reversible
 
@@ -81,6 +81,25 @@ def _buildD(vd, dims, N):
     return res
 
 
+# Matrices built with the jackknife depend only on the sample sizes, so we keep them
+# in memory for the rest of the session, keyed by (builder, n_i, n_j).
+_matrix_cache = {}
+
+
+def _calc_if(calc, d_i, d_j, ljk):
+    """
+    Builds a two-population matrix with the jackknife ljk, or returns it from the
+    cache. If ljk is None, the matrix is not needed (see integrate_nD), and we
+    return an empty matrix.
+    """
+    if ljk is None:
+        return sp.sparse.csc_matrix((d_i * d_j, d_i * d_j))
+    key = (calc, int(d_i) - 1, int(d_j) - 1)
+    if key not in _matrix_cache:
+        _matrix_cache[key] = calc(np.array([d_i, d_j]), ljk)
+    return _matrix_cache[key]
+
+
 # Selection 1
 def _calcS(dims, ljk):
     """
@@ -95,8 +114,8 @@ def _calcS(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcS_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcS_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcS_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcS_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -141,8 +160,8 @@ def _calcS2(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcS2_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcS2_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcS2_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcS2_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -155,8 +174,8 @@ def _calcUnderdominance(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcUnderdominance_1(np.array([dims[i], dims[j]]), ljk[i]),
-                    ls2.calcUnderdominance_2(np.array([dims[i], dims[j]]), ljk[j]),
+                    _calc_if(ls2.calcUnderdominance_1, dims[i], dims[j], ljk[i]),
+                    _calc_if(ls2.calcUnderdominance_2, dims[i], dims[j], ljk[j]),
                 ]
             )
     return res
@@ -231,8 +250,8 @@ def _calcM(dims, ljk):
         for j in range(i + 1, len(dims)):
             res.append(
                 [
-                    ls2.calcM_1(np.array([dims[i], dims[j]]), ljk[j]),
-                    ls2.calcM_2(np.array([dims[i], dims[j]]), ljk[i]),
+                    _calc_if(ls2.calcM_1, dims[i], dims[j], ljk[j]),
+                    _calc_if(ls2.calcM_2, dims[i], dims[j], ljk[i]),
                 ]
             )
     return res
@@ -715,18 +734,6 @@ def _permute(tab):
 # timestep computation
 
 
-def compute_dt_bis(N, T, drift, selmig, dims):
-    if callable(N):
-        Nmin = N(0)  # np.amin(N(0), N(T))
-    else:
-        Nmin = N
-    nbp = int(len(dims) * (len(dims) - 1) / 2)
-    D = _buildD(drift, dims, Nmin)
-    Mat = [(D[i] + selmig[i]).todense() for i in range(nbp)]
-    ev = [np.linalg.eigvals(Mat[i]) for i in range(nbp)]
-    return 0
-
-
 def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     maxVM = max(
         0.25 / N,
@@ -750,8 +757,40 @@ def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     return dt
 
 
+def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
+    """
+    Time-step control for integration with adapt_dt=True. Compares the spectrum
+    after one step of length dt (full) with the spectrum after two steps of length
+    dt / 2 (half), both from the same spectrum, over all entries except the two
+    corners (sites monomorphic in the sample). Returns (accept, dt_next): accept is
+    True if the two agree to within rtol for each entry (entries below 1e-8 times
+    the largest entry are allowed proportionally larger differences), and dt_next
+    is the length to use for the next step, at most dt_max. Steps are not shortened
+    below dt_max / 2^10, and a step of that length is accepted with a warning.
+    """
+    corners = np.zeros(half.shape, dtype=bool)
+    corners[(0,) * half.ndim] = corners[(-1,) * half.ndim] = True
+    full, half = full[~corners], half[~corners]
+    if not half.any():
+        return True, dt
+    atol = 1e-8 * np.max(np.abs(half))
+    # The steps are second order, so the error of the full step is about a third
+    # of its difference from the two half steps.
+    err = np.max(np.abs(half - full) / (3 * (atol + rtol * np.abs(half))))
+    # as in the population size check, steps are not shortened below dt_max / 2^10
+    dt_min = dt_max * 0.5**10
+    accept = err <= 1 or dt <= dt_min
+    if err > 1 and dt <= dt_min:
+        warnings.warn(
+            "Adaptive time steps reached their minimum length without meeting the "
+            "error tolerance. Carefully check results. Discontinuities (e.g., a "
+            "piecewise model) can be handled by splitting the epochs."
+        )
+    factor = 2 if err == 0 else min(2, max(0.2, 0.9 * err ** (-1 / 3)))
+    return accept, max(dt_min, min(dt_max, dt * factor))
+
+
 def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.1):
-    # def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.05):
     if m is None:
         m = np.zeros([len(N), len(N)])
     if s is None:
@@ -805,7 +844,7 @@ def _make_array_sel_dom(num_pops, gamma, h, overdominance=None):
         else:
             h = np.array([h] * num_pops)
     if callable(overdominance):
-        o_func = copy.copy(overdominance)
+        overdominance_func = copy.copy(overdominance)
         if hasattr(overdominance(0), "__len__"):
             overdominance = lambda t: np.array(overdominance_func(t))
         else:
@@ -961,7 +1000,6 @@ def integrate_nD(
 
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = _set_up_mutation_rates(num_pops, theta, theta_fd, theta_bd, finite_genome)
 
@@ -998,13 +1036,8 @@ def integrate_nD(
     nbp = int(len(n) * (len(n) - 1) / 2)
     if len(n) == 1:
         nbp = 1
-    # we compute the matrices we will need
-    ljk = [jk.calcJK13(int(dims[i] - 1)) for i in range(len(dims))]
-    ljk2 = [jk.calcJK23(int(dims[i] - 1)) for i in range(len(dims))]
-
     # drift
     vd = _calcD(dims)
-    D = _buildD(vd, dims, N)
 
     # selection
     if callable(s):
@@ -1023,20 +1056,32 @@ def integrate_nD(
         o_new = overdominance
     o_old = o_new.copy()
 
+    # Selection, dominance, and migration need the jackknife, so we only build
+    # those matrices when they can be nonzero (selection is set per population).
+    with_sel = [
+        callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
+        for i in range(num_pops)
+    ]
+    with_mig = callable(mm) or np.any(mig != 0)
+    # we compute the matrices we will need
+    ljk = [
+        jk.calcJK13(int(dims[i] - 1)) if with_sel[i] or with_mig else None
+        for i in range(len(dims))
+    ]
+    ljk2 = [
+        jk.calcJK23(int(dims[i] - 1)) if with_sel[i] else None for i in range(len(dims))
+    ]
+
     # selection part 1
-    vs = _calcS(dims, ljk)
-    S1 = _buildS(vs, dims, s_new, h_new)
+    vs = _calcS(dims, [ljk[i] if with_sel[i] else None for i in range(len(dims))])
 
     # selection part 2
     vs2 = _calcS2(dims, ljk2)
-    S2 = _buildS2(vs2, dims, s_new, h_new)
 
     vs3 = _calcUnderdominance(dims, ljk2)
-    S3 = _buildS3(vs3, dims, o_new, h_new)
 
     # migration
-    vm = _calcM(dims, ljk)
-    Mi_bwd = _buildM(vm, dims, mig)
+    vm = _calcM(dims, ljk if with_mig else [None] * len(dims))
 
     # mutations
     if finite_genome == False:
@@ -1052,21 +1097,14 @@ def integrate_nD(
     if len(n) > 2:
         split_dt = 2.0 * len(n)
 
-    # indicator of negative entries
-    neg = False
-
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-
-    while t < Tmax:
-        dt_old = dt
-        sfs_old = sfs
-        if neg == False:
-            dt = min(compute_dt(N, mig, s_new, h_new), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt, order):
+        # Takes one time step from time t and returns the new spectrum, the length
+        # of the step taken, and the order of population pairs for the next step.
+        # That length is dt, unless the population sizes are given by a function
+        # and change by more than half from the previous step, in which case dt is
+        # halved (see the check below, which is skipped with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, mig, mig_old, s_new, h_new, o_new
+        nonlocal s_old, h_old, o_old, slv, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -1077,27 +1115,22 @@ def integrate_nD(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population changes in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_nD: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population changes in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_nD" % (t,)
-                    )
-
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    print("This can cause issues in integration.")
-                    print(
-                        "consider reducing timestep factor dt_fac in integrate function"
-                    )
-                    print("currently %2.2f" % dt_fac)
-                    break
 
         # update migration matrix if callable and check non-negative rates
         if callable(mm):
@@ -1114,9 +1147,8 @@ def integrate_nD(
         # we recompute the matrix only if any parameter has changed
         if (
             t == 0.0
-            or (Nold != N).any()
+            or (Neff_old != Neff).any()
             or dt != dt_old
-            or neg == True
             or (mig != mig_old).any()
             or (s_new != s_old).any()
             or (h_new != h_old).any()
@@ -1151,44 +1183,58 @@ def integrate_nD(
                 for i in range(nbp)
             ]
 
-        # drift, selection and migration (depends on the dimension)
-        if len(n) == 1:
-            sfs = Q[0].dot(sfs)
-            if finite_genome == False:
-                sfs = slv[0](sfs + dt * B)
-            else:
-                sfs = slv[0](sfs + (dt * B).dot(sfs))
-        elif len(n) > 1:
-            if finite_genome == False:
-                for i in range(int(split_dt)):
-                    sfs = _update_step1(sfs, Q, dims, order)
-                    sfs += dt / split_dt * B
-                    sfs = _update_step2(sfs, slv, dims, order)
-                    order = _permute(order)
-            else:
-                for i in range(int(split_dt)):
-                    sfs = _update_step1(sfs, Q, dims, order)
-                    for j in range(len(n)):
-                        sfs = sfs + (dt / split_dt * B[j]).dot(sfs.flatten()).reshape(
-                            n + 1
-                        )
-                    sfs = _update_step2(sfs, slv, dims, order)
-                    order = _permute(order)
-
-        if (sfs < 0).any() and adapt_dt:
-            neg = True
-            if dt > min(compute_dt(N, mig, s, h), Tmax * dt_fac) / 8.0:
-                dt *= 0.5
-            sfs = sfs_old
-
+        # drift, selection and migration
+        if finite_genome == False:
+            for i in range(int(split_dt)):
+                sfs = _update_step1(sfs, Q, dims, order)
+                sfs += dt / split_dt * B
+                sfs = _update_step2(sfs, slv, dims, order)
+                order = _permute(order)
         else:
-            neg = False
-            Nold = N
-            t += dt
-            mig_old = mig
-            s_old = s_new
-            h_old = h_new
-            o_old = o_new
+            for i in range(int(split_dt)):
+                mutations = sum(
+                    (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
+                )
+                sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
+                sfs = _update_step2(sfs, slv, dims, order)
+                order = _permute(order)
+        Nold = N
+        Neff_old = Neff
+        dt_old = dt
+        mig_old = mig
+        s_old = s_new
+        h_old = h_new
+        o_old = o_new
+        return sfs, dt, order
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    Neff_old = Neff
+    slv = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        dt_max = min(compute_dt(N, mig, s_new, h_new), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt, order = step(sfs, t, dt, order)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt, order_full = step(sfs.copy(), t, dt, order)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _, order_half = step(sfs.copy(), t, dt / 2, order)
+                half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
+            accept, dt_adapt = _next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs, order = full, order_full
+        t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)

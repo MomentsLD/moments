@@ -10,82 +10,100 @@ from . import Inference
 from .Spectrum_mod import Spectrum
 
 
-def _hessian_elem(func, f0, p0, ii, jj, eps, args=()):
+def _step_sizes(p0, eps, log=False):
     """
-    Calculate element [ii][jj] of the Hessian matrix, a matrix
-    of partial second derivatives w.r.t. to parameters ii and jj
+    Step sizes for finite-difference derivatives, and whether each derivative is
+    one-sided.
 
-    func: Model function
-    f0: Evaluation of func at p0
-    p0: Parameters for func
-    eps: List of absolute step sizes to use for each parameter when taking
-         finite differences.
-    args: Additional arguments to func
+    :param p0: Parameter values to take derivatives around.
+    :param eps: Fractional step size. If ``log`` is True, ``p0`` are log-parameters,
+        and the step is ``eps`` for each of them, which changes each parameter by
+        the same relative amount, with central differences.
+    :param log: If True, ``p0`` are log-parameters.
+    :return: The step sizes and a list of whether each derivative is one-sided.
+        Without ``log``, parameters equal to zero, or so small that ``eps`` times
+        the parameter is below 1e-12, use a step of ``eps`` and one-sided
+        (forward) differences, so that they are not stepped below zero.
     """
-    # Note that we need to specify dtype=float, to avoid this being an integer
-    # array which will silently fail when adding fractional eps.
-    pwork = numpy.array(p0, copy=True, dtype=float)
-    if ii == jj:
-        if pwork[ii] != 0:
-            pwork[ii] = p0[ii] + eps[ii]
-            fp = func(pwork, *args)
-
-            pwork[ii] = p0[ii] - eps[ii]
-            fm = func(pwork, *args)
-
-            element = (fp - 2 * f0 + fm) / eps[ii] ** 2
-        if pwork[ii] == 0:
-            pwork[ii] = p0[ii] + 2 * eps[ii]
-            fpp = func(pwork, *args)
-
-            pwork[ii] = p0[ii] + eps[ii]
-            fp = func(pwork, *args)
-
-            element = (fpp - 2 * fp + f0) / eps[ii] ** 2
-    else:
-        if pwork[ii] != 0 and pwork[jj] != 0:
-            # f(xi + hi, xj + h)
-            pwork[ii] = p0[ii] + eps[ii]
-            pwork[jj] = p0[jj] + eps[jj]
-            fpp = func(pwork, *args)
-
-            # f(xi + hi, xj - hj)
-            pwork[ii] = p0[ii] + eps[ii]
-            pwork[jj] = p0[jj] - eps[jj]
-            fpm = func(pwork, *args)
-
-            # f(xi - hi, xj + hj)
-            pwork[ii] = p0[ii] - eps[ii]
-            pwork[jj] = p0[jj] + eps[jj]
-            fmp = func(pwork, *args)
-
-            # f(xi - hi, xj - hj)
-            pwork[ii] = p0[ii] - eps[ii]
-            pwork[jj] = p0[jj] - eps[jj]
-            fmm = func(pwork, *args)
-
-            element = (fpp - fpm - fmp + fmm) / (4 * eps[ii] * eps[jj])
+    steps = numpy.empty(len(p0))
+    one_sided = [False] * len(p0)
+    for i, pval in enumerate(p0):
+        if log:
+            steps[i] = eps
+        elif abs(pval) * eps < 1e-12:
+            steps[i] = eps
+            one_sided[i] = True
         else:
-            # f(xi + hi, xj + h)
-            pwork[ii] = p0[ii] + eps[ii]
-            pwork[jj] = p0[jj] + eps[jj]
-            fpp = func(pwork, *args)
-
-            # f(xi + hi, xj)
-            pwork[ii] = p0[ii] + eps[ii]
-            pwork[jj] = p0[jj]
-            fpm = func(pwork, *args)
-
-            # f(xi, xj + hj)
-            pwork[ii] = p0[ii]
-            pwork[jj] = p0[jj] + eps[jj]
-            fmp = func(pwork, *args)
-
-            element = (fpp - fpm - fmp + f0) / (eps[ii] * eps[jj])
-    return element
+            steps[i] = eps * abs(pval)
+    return steps, one_sided
 
 
-def get_hess(func, p0, eps, args=()):
+# Finite-difference stencils: offsets (in steps h) and weights, so that a first
+# derivative is sum(w * f(p + o * h)) / h, and a second derivative
+# sum(w * f(p + o * h)) / h ** 2. "forward" differences are one-sided and second
+# order (error proportional to h ** 2); with a negative h, they are downward.
+_FIRST = {
+    "central": ((1, -1), (0.5, -0.5)),
+    "forward": ((0, 1, 2), (-1.5, 2, -0.5)),
+}
+_SECOND = {
+    "central": ((1, 0, -1), (1, -2, 1)),
+    "forward": ((0, 1, 2, 3), (2, -5, 4, -1)),
+}
+
+
+def _stencils(p0, eps, log=False, side=None, scale=None):
+    """
+    The (signed) step size and the stencil of each parameter (see ``get_hess``).
+    """
+    steps, one_sided = _step_sizes(p0, eps, log=log)
+    if scale is not None:
+        steps = numpy.where(one_sided, eps * numpy.abs(scale), steps)
+    if side is None:
+        side = [1 if o else 0 for o in one_sided]
+    steps = numpy.where(numpy.asarray(side) < 0, -steps, steps)
+    return steps, ["central" if s == 0 else "forward" for s in side]
+
+
+def _evaluate(func, p0, shifts, args=(), f0=None):
+    # func at p0, with parameters i shifted by shifts[i]
+    if f0 is not None and not any(shifts.values()):
+        return f0
+    pwork = numpy.array(p0, copy=True, dtype=float)
+    for i, shift in shifts.items():
+        pwork[i] = p0[i] + shift
+    return func(pwork, *args)
+
+
+def _along(func, p0, i, steps, stencil, args=(), f0=None):
+    # the weighted sum of func at offsets of parameter i, for a stencil
+    offsets, weights = stencil
+    return sum(
+        w * _evaluate(func, p0, {i: o * steps[i]}, args, f0)
+        for o, w in zip(offsets, weights)
+    )
+
+
+def _hessian_elem(func, f0, p0, ii, jj, steps, kinds, args=()):
+    """
+    Element [ii][jj] of the Hessian matrix of ``func`` at p0 (``f0``), from the
+    parameters' step sizes and stencils (``_stencils``). Off the diagonal, the
+    stencil is the product of the two first-derivative stencils.
+    """
+    if ii == jj:
+        return (
+            _along(func, p0, ii, steps, _SECOND[kinds[ii]], args, f0) / steps[ii] ** 2
+        )
+    (oi, wi), (oj, wj) = _FIRST[kinds[ii]], _FIRST[kinds[jj]]
+    total = sum(
+        a * b * _evaluate(func, p0, {ii: x * steps[ii], jj: y * steps[jj]}, args, f0)
+        for x, a in zip(oi, wi)
+        for y, b in zip(oj, wj)
+    )
+    return total / (steps[ii] * steps[jj])
+
+
+def get_hess(func, p0, eps, args=(), log=False, side=None, scale=None):
     """
     Calculate the Hessian matrix of partial second derivatives of ``func``, where
     entry ``(i, j)`` is the second derivative of ``func`` with respect to parameters
@@ -96,76 +114,116 @@ def get_hess(func, p0, eps, args=()):
     :param p0: Parameter values to take derivatives around.
     :type p0: list-like
     :param eps: Fractional stepsize to use when taking finite-difference
-        derivatives. Parameters equal to zero use a step size of ``eps``.
+        derivatives (see ``_step_sizes``). Parameters equal to zero use a step size
+        of ``eps``.
     :type eps: float
     :param args: Additional arguments to ``func``.
     :type args: tuple
+    :param log: If True, ``p0`` are log-parameters, and the step size is ``eps``.
+    :type log: bool
+    :param side: Optional, one entry per parameter: 0 for central differences, 1
+        for second-order one-sided differences upwards (for a parameter on a lower
+        bound), -1 downwards (on an upper bound). By default, parameters equal to
+        zero (see ``_step_sizes``) use one-sided differences upwards, and others
+        central differences.
+    :type side: list-like
+    :param scale: Optional, one entry per parameter: the step size of parameters
+        equal to zero is ``eps`` times their ``scale`` (by default, ``eps``).
+    :type scale: list-like
     :return: The Hessian matrix, with shape ``(len(p0), len(p0))``.
     :rtype: numpy.ndarray
     """
-    # Calculate step sizes for finite-differences.
-    eps_in = eps
-    eps = numpy.empty([len(p0)])
-    for i, pval in enumerate(p0):
-        if pval != 0:
-            eps[i] = eps_in * pval
-        else:
-            # Account for parameters equal to zero
-            eps[i] = eps_in
-
+    steps, kinds = _stencils(p0, eps, log=log, side=side, scale=scale)
     f0 = func(p0, *args)
     hess = numpy.empty((len(p0), len(p0)))
     for ii in range(len(p0)):
         for jj in range(ii, len(p0)):
-            hess[ii][jj] = _hessian_elem(func, f0, p0, ii, jj, eps, args=args)
+            hess[ii][jj] = _hessian_elem(func, f0, p0, ii, jj, steps, kinds, args)
             hess[jj][ii] = hess[ii][jj]
     return hess
 
 
-def _get_grad(func, p0, eps, args=()):
+def _get_grad(func, p0, eps, args=(), log=False, side=None, scale=None):
     """
     Calculate gradient vector
 
-    func: Model function
-    p0: Parameters for func
-    eps: Fractional stepsize to use when taking finite-difference derivatives
-    args: Additional arguments to func
+    :param func: Model function
+    :param p0: Parameters for func
+    :param eps: Fractional stepsize to use when taking finite-difference derivatives
+        (see ``_step_sizes``).
+    :param args: Additional arguments to func
+    :param log: If True, ``p0`` are log-parameters, and the step size is ``eps``.
+    :param side, scale: Optional, as in ``get_hess``.
     """
-    # Calculate step sizes for finite-differences.
-    eps_in = eps
-    eps = numpy.empty([len(p0)])
-    for i, pval in enumerate(p0):
-        if pval != 0:
-            eps[i] = eps_in * pval
-        else:
-            # Account for parameters equal to zero
-            eps[i] = eps_in
-
+    steps, kinds = _stencils(p0, eps, log=log, side=side, scale=scale)
     grad = numpy.empty([len(p0), 1])
     for ii in range(len(p0)):
-        pwork = numpy.array(p0, copy=True, dtype=float)
-
-        if p0[ii] != 0:
-            pwork[ii] = p0[ii] + eps[ii]
-            fp = func(pwork, *args)
-
-            pwork[ii] = p0[ii] - eps[ii]
-            fm = func(pwork, *args)
-
-            grad[ii] = (fp - fm) / (2 * eps[ii])
-        else:
-            # Do one-sided finite-difference
-            pwork[ii] = p0[ii] + eps[ii]
-            fp = func(pwork, *args)
-
-            pwork[ii] = p0[ii]
-            fm = func(pwork, *args)
-
-            grad[ii] = (fp - fm) / eps[ii]
+        grad[ii] = _along(func, p0, ii, steps, _FIRST[kinds[ii]], args) / steps[ii]
     return grad
 
 
-def _get_godambe(func_ex, all_boot, p0, data, eps, log=False, just_hess=False):
+def _expected_number_of_calls(params):
+    n = len(params)
+    return 4 * n * (n - 1) // 2 + 2 * n + 1
+
+
+def _godambe_matrices(
+    func,
+    p0,
+    data_args,
+    all_boot,
+    boot_args,
+    eps,
+    log=False,
+    just_hess=False,
+    side=None,
+    scale=None,
+):
+    """
+    Godambe information, Hessian, J and mean score (cU) matrices, for the
+    log-likelihood ``func(params, *args)``: the Hessian with ``data_args``, and the
+    scores with ``boot_args(boot)`` for each bootstrap in ``all_boot``. Used by the
+    ``_get_godambe`` functions here and in moments.LD.Godambe and moments.Demes.
+
+    :param log: If True, calculate derivatives in terms of log-parameters.
+    :param just_hess: If True, only evaluate and return the Hessian matrix.
+    :param side, scale: Optional, as in ``get_hess``.
+    """
+    if log:
+
+        def f(logparams, *args):
+            return func(numpy.exp(logparams), *args)
+
+        p = numpy.log(p0)
+    else:
+        f, p = func, p0
+    kwargs = dict(log=log, side=side, scale=scale)
+
+    # First calculate the observed hessian
+    hess = -get_hess(f, p, eps, args=data_args, **kwargs)
+    if just_hess:
+        return hess
+
+    # Now the expectation of J over the bootstrap data
+    J = numpy.zeros((len(p0), len(p0)))
+    # cU is a column vector
+    cU = numpy.zeros((len(p0), 1))
+    for boot in all_boot:
+        grad_temp = _get_grad(f, p, eps, args=boot_args(boot), **kwargs)
+        J = J + numpy.outer(grad_temp, grad_temp)
+        cU = cU + grad_temp
+    J = J / len(all_boot)
+    cU = cU / len(all_boot)
+
+    # G = H*J^-1*H
+    J_inv = numpy.linalg.inv(J)
+    godambe = numpy.dot(numpy.dot(hess, J_inv), hess)
+    return godambe, hess, J, cU
+
+
+def _get_godambe(
+    func_ex, all_boot, p0, data, eps, log=False, just_hess=False, side=None, scale=None
+):
     """
     Godambe information and Hessian matrices
 
@@ -178,6 +236,7 @@ def _get_godambe(func_ex, all_boot, p0, data, eps, log=False, just_hess=False):
     eps: Fractional stepsize to use when taking finite-difference derivatives
     log: If True, calculate derivatives in terms of log-parameters
     just_hess: If True, only evaluate and return the Hessian matrix
+    side, scale: Optional, as in ``get_hess``
     """
     ns = data.sample_sizes
 
@@ -192,39 +251,18 @@ def _get_godambe(func_ex, all_boot, p0, data, eps, log=False, just_hess=False):
         fs = cache[key]
         return Inference.ll(fs, data)
 
-    def log_func(logparams, data):
-        return func(numpy.exp(logparams), data)
-
-    # First calculate the observed hessian
-    if not log:
-        hess = -get_hess(func, p0, eps, args=[data])
-    else:
-        hess = -get_hess(log_func, numpy.log(p0), eps, args=[data])
-
-    if just_hess:
-        return hess
-
-    # Now the expectation of J over the bootstrap data
-    J = numpy.zeros((len(p0), len(p0)))
-    # cU is a column vector
-    cU = numpy.zeros((len(p0), 1))
-    for ii, boot in enumerate(all_boot):
-        boot = Spectrum(boot)
-        if not log:
-            grad_temp = _get_grad(func, p0, eps, args=[boot])
-        else:
-            grad_temp = _get_grad(log_func, numpy.log(p0), eps, args=[boot])
-
-        J_temp = numpy.outer(grad_temp, grad_temp)
-        J = J + J_temp
-        cU = cU + grad_temp
-    J = J / len(all_boot)
-    cU = cU / len(all_boot)
-
-    # G = H*J^-1*H
-    J_inv = numpy.linalg.inv(J)
-    godambe = numpy.dot(numpy.dot(hess, J_inv), hess)
-    return godambe, hess, J, cU
+    return _godambe_matrices(
+        func,
+        p0,
+        [data],
+        all_boot,
+        lambda boot: [Spectrum(boot)],
+        eps,
+        log,
+        just_hess,
+        side=side,
+        scale=scale,
+    )
 
 
 def _check_nested_hessian(H, labels, caller):

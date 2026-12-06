@@ -61,5 +61,5 @@ setup(
         "moments.Demes",
     ],
     cmdclass={"build_ext": build_ext},
-    ext_modules=cythonize(extensions, language_level="3"),
+    ext_modules=cythonize(extensions, language_level="3", include_path=["moments"]),
 )

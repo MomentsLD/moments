@@ -230,6 +230,18 @@ class TestEquilibriumCache(unittest.TestCase):
             self.assertTrue(np.allclose(F_cached.data, F.data))
             self.assertTrue(np.allclose(F_cached.data, F_fresh.data))
 
+    def test_jackknife_cache_write_leaves_complete_file(self):
+        # Jackknife matrices are written to a temporary file and moved into place, so
+        # parallel processes never read a partial file. Check that the saved matrix
+        # loads back and that no temporary file is left behind.
+        Jackknife = moments.TwoLocus.Jackknife
+        filename = os.path.join(self.tmpdir.name, "jk_test.mtx")
+        matrix = Jackknife.calc_jk(13, 2)
+        Jackknife.save_pickle(matrix, filename)
+        self.assertEqual(os.listdir(self.tmpdir.name), ["jk_test.mtx"])
+        loaded = Jackknife.load_pickle(filename)
+        self.assertEqual((loaded != matrix).nnz, 0)
+
 
 class TestSelectionArguments(unittest.TestCase):
     def setUp(self):
