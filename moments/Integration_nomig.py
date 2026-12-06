@@ -5,10 +5,8 @@ from . import Reversible
 import moments.Spectrum_mod
 from . import Numerics
 import LinearSystem_1D as ls1
-import LinearSystem_2D as ls2
 import Tridiag_solve as ts
 from . import Integration
-import copy
 import warnings
 
 # ------------------------------------------------------------------------------
@@ -473,7 +471,6 @@ def integrate_nomig(
 
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = Integration._set_up_mutation_rates(
         num_pops, theta, theta_fd, theta_bd, finite_genome
@@ -500,7 +497,6 @@ def integrate_nomig(
 
     # drift
     vd = [ls1.calcD(np.array(dims[i])) for i in range(num_pops)]
-    D = [1.0 / 4 / N[i] * vd[i] for i in range(num_pops)]
 
     # selection
     if callable(s):
@@ -557,7 +553,7 @@ def integrate_nomig(
             acceptable_change = 0.5
             while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
                 if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
+                    # failed to find timestep that kept population changes in check.
                     warnings.warn(
                         f"Large change in population size at time t = {t / 2:.2f} in "
                         f"integrate_nomig: from {Nold} to {N}, a relative change of "
@@ -619,7 +615,7 @@ def integrate_nomig(
                 for i in range(len(n))
             ]
 
-        # drift, selection and migration (depends on the dimension)
+        # drift and selection (depends on the dimension)
         if len(n) == 1:
             if finite_genome == False:
                 sfs = slv[0](Q[0].dot(sfs) + dt * B)
@@ -649,7 +645,6 @@ def integrate_nomig(
     slv = Q = None
     dt_adapt = np.inf
     while t < Tmax:
-        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
         dt_max = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
         dt = min(dt_max, dt_adapt)
         if t + dt > Tmax:
@@ -728,7 +723,6 @@ def integrate_neutral(
     dt = Tmax * dt_fac
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = Integration._set_up_mutation_rates(
         num_pops, theta, theta_fd, theta_bd, finite_genome
@@ -784,7 +778,7 @@ def integrate_neutral(
             acceptable_change = 0.5
             while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
                 if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
+                    # failed to find timestep that kept population changes in check.
                     warnings.warn(
                         f"Large change in population size at time t = {t / 2:.2f} in "
                         f"integrate_neutral: from {Nold} to {N}, a relative change of "
@@ -802,10 +796,8 @@ def integrate_neutral(
 
                 n_iter += 1
 
-        # we recompute the matrix only if N has changed...
-        if (
-            t == 0.0 or (Neff_old != Neff).any() or dt != dt_old
-        ):  # SG not sure why dt_old is involved here.
+        # we recompute the matrices only if the effective sizes or the step changed
+        if t == 0.0 or (Neff_old != Neff).any() or dt != dt_old:
             A = [-0.5 * dt / 4 / Neff[i] * diags[i][0] for i in range(len(n))]
             Di = [
                 np.ones(dims[i]) - 0.5 * dt / 4 / Neff[i] * diags[i][1]
@@ -823,7 +815,7 @@ def integrate_neutral(
                     for i in range(len(n))
                 ]
 
-        # drift, selection and migration (depends on the dimension)
+        # drift (depends on the dimension)
         if len(n) == 1:
             # With P = I - dt/2 D and Q = I + dt/2 D = 2I - P, the step
             # P^-1 (Q sfs + b) equals P^-1 (2 sfs + b) - sfs, so Q is not needed.
@@ -852,7 +844,6 @@ def integrate_neutral(
     A = Di = C = Q = None
     dt_adapt = np.inf
     while t < Tmax:
-        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
         dt_max = min(Integration.compute_dt(N), Tmax * dt_fac)
         dt = min(dt_max, dt_adapt)
         if t + dt > Tmax:
@@ -878,5 +869,3 @@ def integrate_neutral(
         return moments.Spectrum_mod.Spectrum(sfs)
     else:
         return moments.Spectrum_mod.Spectrum(sfs, mask_corners=False)
-
-    return Spectrum_mod.Spectrum(sfs)

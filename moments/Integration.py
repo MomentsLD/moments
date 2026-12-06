@@ -6,7 +6,6 @@ import warnings
 import moments.Spectrum_mod
 from . import Numerics
 import Jackknife as jk
-import LinearSystem_1D as ls1
 import LinearSystem_2D as ls2
 from . import Reversible
 
@@ -735,18 +734,6 @@ def _permute(tab):
 # timestep computation
 
 
-def compute_dt_bis(N, T, drift, selmig, dims):
-    if callable(N):
-        Nmin = N(0)  # np.amin(N(0), N(T))
-    else:
-        Nmin = N
-    nbp = int(len(dims) * (len(dims) - 1) / 2)
-    D = _buildD(drift, dims, Nmin)
-    Mat = [(D[i] + selmig[i]).todense() for i in range(nbp)]
-    ev = [np.linalg.eigvals(Mat[i]) for i in range(nbp)]
-    return 0
-
-
 def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     maxVM = max(
         0.25 / N,
@@ -804,7 +791,6 @@ def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
 
 
 def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.1):
-    # def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.05):
     if m is None:
         m = np.zeros([len(N), len(N)])
     if s is None:
@@ -1014,7 +1000,6 @@ def integrate_nD(
 
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = _set_up_mutation_rates(num_pops, theta, theta_fd, theta_bd, finite_genome)
 
@@ -1053,7 +1038,6 @@ def integrate_nD(
         nbp = 1
     # drift
     vd = _calcD(dims)
-    D = _buildD(vd, dims, N)
 
     # selection
     if callable(s):
@@ -1090,18 +1074,14 @@ def integrate_nD(
 
     # selection part 1
     vs = _calcS(dims, [ljk[i] if with_sel[i] else None for i in range(len(dims))])
-    S1 = _buildS(vs, dims, s_new, h_new)
 
     # selection part 2
     vs2 = _calcS2(dims, ljk2)
-    S2 = _buildS2(vs2, dims, s_new, h_new)
 
     vs3 = _calcUnderdominance(dims, ljk2)
-    S3 = _buildS3(vs3, dims, o_new, h_new)
 
     # migration
     vm = _calcM(dims, ljk if with_mig else [None] * len(dims))
-    Mi_bwd = _buildM(vm, dims, mig)
 
     # mutations
     if finite_genome == False:
@@ -1203,28 +1183,21 @@ def integrate_nD(
                 for i in range(nbp)
             ]
 
-        # drift, selection and migration (depends on the dimension)
-        if len(n) == 1:
-            sfs = Q[0].dot(sfs)
-            if finite_genome == False:
-                sfs = slv[0](sfs + dt * B)
-            else:
-                sfs = slv[0](sfs + (dt * B).dot(sfs))
-        elif len(n) > 1:
-            if finite_genome == False:
-                for i in range(int(split_dt)):
-                    sfs = _update_step1(sfs, Q, dims, order)
-                    sfs += dt / split_dt * B
-                    sfs = _update_step2(sfs, slv, dims, order)
-                    order = _permute(order)
-            else:
-                for i in range(int(split_dt)):
-                    mutations = sum(
-                        (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
-                    )
-                    sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
-                    sfs = _update_step2(sfs, slv, dims, order)
-                    order = _permute(order)
+        # drift, selection and migration
+        if finite_genome == False:
+            for i in range(int(split_dt)):
+                sfs = _update_step1(sfs, Q, dims, order)
+                sfs += dt / split_dt * B
+                sfs = _update_step2(sfs, slv, dims, order)
+                order = _permute(order)
+        else:
+            for i in range(int(split_dt)):
+                mutations = sum(
+                    (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
+                )
+                sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
+                sfs = _update_step2(sfs, slv, dims, order)
+                order = _permute(order)
         Nold = N
         Neff_old = Neff
         dt_old = dt
