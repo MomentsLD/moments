@@ -66,17 +66,20 @@ Change log
 1.7.2
 =====
 - Jackknife matrices are stored as three weights per row instead of dense
-  arrays, which reduces memory use at large sample sizes. Results are
-  unchanged, except that an integer overflow in choosing jackknife columns
-  is fixed for sample sizes above 46,340 (#111) (@larryivan)
+  arrays, which reduces memory use at large sample sizes. (#111) (@larryivan)
 - Integrating the SFS of a single population without migration or selection
-  no longer builds dense (n + 1) x (n + 1) matrices, so its memory use and
-  time per step grow linearly with the sample size. The unused
-  ``LinearSystem_1D.calcD_dense`` is removed (#111) (@larryivan)
+  no longer builds dense (n + 1) x (n + 1) matrices (#111) (@larryivan)
+- Bug fix: the reversible (finite-genome) mutation model is correctly applied
+  within the implicit step of the C-N solver
+- ``adapt_dt`` in ``Spectrum.integrate`` now uses adaptive time steps based on
+  error tolerance between a full time-step and two half-steps.
+- ``moments.Demes.SFS`` accepts ``dt_fac`` and ``adapt_dt``, which are used to
+  integrate each epoch
 - Godambe derivatives use second-order one-sided differences for parameters at
   zero, which slightly changes uncertainties and LRT adjustments at boundaries
-- New ``moments.Demes.LRT`` module: likelihood ratio test adjustments for nested
-  Demes models, read from their options files (``LRT_adjust`` and ``LRT_adjust_LD``)
+- New ``moments.Demes.LRT`` module computes a likelihood ratio test adjustment
+  for nested Demes models, read from their options files (``LRT_adjust`` and
+  ``LRT_adjust_LD``)
 
 1.7.1
 =====
