@@ -9,6 +9,7 @@ import LinearSystem_2D as ls2
 import Tridiag_solve as ts
 from . import Integration
 import copy
+import warnings
 
 # ------------------------------------------------------------------------------
 # Functions for the computation of the Phi-moments for multidimensional models
@@ -537,10 +538,13 @@ def integrate_nomig(
         B = Reversible._calcB_FB(dims, u, v)
 
     def step(sfs, t, dt):
-        # One time step of length dt from time t, which is shortened if the
-        # population sizes change too much. Returns the new spectrum and the step
-        # length used.
-        nonlocal N, Nold, Neff, dt_old, s_new, h_new, o_new, s_old, h_old, o_old
+        # Takes one time step from time t and returns the new spectrum and the
+        # length of the step taken. That length is dt, unless the population sizes
+        # are given by a function and change by more than half from the previous
+        # step, in which case dt is halved (see the check below, which is skipped
+        # with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, s_new, h_new, o_new
+        nonlocal s_old, h_old, o_old
         nonlocal slv, Q
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -551,7 +555,17 @@ def integrate_nomig(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population shanges in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_nomig: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 if np.any(N <= 0):
@@ -560,16 +574,6 @@ def integrate_nomig(
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_nomig" % (t,)
-                    )
-
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    break
 
         if callable(s):
             s_new = s((t + dt / 2) / 2.0)
@@ -581,7 +585,7 @@ def integrate_nomig(
         # we recompute the matrix only if any parameter has changed
         if (
             t == 0.0
-            or (Nold != N).any()
+            or (Neff_old != Neff).any()
             or dt != dt_old
             or (s_new != s_old).any()
             or (h_new != h_old).any()
@@ -630,6 +634,7 @@ def integrate_nomig(
                 sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2(sfs, slv)
         Nold = N
+        Neff_old = Neff
         dt_old = dt
         s_old = s_new
         h_old = h_new
@@ -640,6 +645,7 @@ def integrate_nomig(
     t = 0.0
     sfs = sfs0
     dt_old = dt
+    Neff_old = Neff
     slv = Q = None
     dt_adapt = np.inf
     while t < Tmax:
@@ -654,8 +660,11 @@ def integrate_nomig(
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
             full, dt = step(sfs, t, dt)
-            half, _ = step(sfs, t, dt / 2)
-            half, _ = step(half, t + dt / 2, dt / 2)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _ = step(sfs, t, dt / 2)
+                half, _ = step(half, t + dt / 2, dt / 2)
             accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue
@@ -757,10 +766,12 @@ def integrate_neutral(
         B = Reversible._calcB_FB(dims, u, v)
 
     def step(sfs, t, dt):
-        # One time step of length dt from time t, which is shortened if the
-        # population sizes change too much. Returns the new spectrum and the step
-        # length used.
-        nonlocal N, Nold, Neff, dt_old, A, Di, C, Q
+        # Takes one time step from time t and returns the new spectrum and the
+        # length of the step taken. That length is dt, unless the population sizes
+        # are given by a function and change by more than half from the previous
+        # step, in which case dt is halved (see the check below, which is skipped
+        # with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, A, Di, C, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -771,7 +782,17 @@ def integrate_neutral(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population shanges in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_neutral: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 if np.any(N <= 0):
@@ -780,20 +801,10 @@ def integrate_neutral(
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_neutral" % (t,)
-                    )
-
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    break
 
         # we recompute the matrix only if N has changed...
         if (
-            t == 0.0 or (Nold != N).any() or dt != dt_old
+            t == 0.0 or (Neff_old != Neff).any() or dt != dt_old
         ):  # SG not sure why dt_old is involved here.
             A = [-0.5 * dt / 4 / Neff[i] * diags[i][0] for i in range(len(n))]
             Di = [
@@ -829,6 +840,7 @@ def integrate_neutral(
                 sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
+        Neff_old = Neff
         dt_old = dt
         return sfs, dt
 
@@ -836,6 +848,7 @@ def integrate_neutral(
     t = 0.0
     sfs = sfs0
     dt_old = dt
+    Neff_old = Neff
     A = Di = C = Q = None
     dt_adapt = np.inf
     while t < Tmax:
@@ -850,8 +863,11 @@ def integrate_neutral(
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
             full, dt = step(sfs, t, dt)
-            half, _ = step(sfs, t, dt / 2)
-            half, _ = step(half, t + dt / 2, dt / 2)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _ = step(sfs, t, dt / 2)
+                half, _ = step(half, t + dt / 2, dt / 2)
             accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue

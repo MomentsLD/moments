@@ -248,7 +248,8 @@ class TimeDependentSelection(unittest.TestCase):
         gamma_func = lambda t: gamma1 if t < T1 else gamma2
         nu_func = lambda t: [nu1] if t < T1 else [nu2]
         fs2 = moments.Spectrum(moments.LinearSystem_1D.steady_state_1D(n))
-        fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, dt_fac=0.005)
+        with self.assertWarns(UserWarning):
+            fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, dt_fac=0.005)
 
         self.assertTrue(np.allclose(fs, fs2))
 
@@ -261,7 +262,8 @@ class TimeDependentSelection(unittest.TestCase):
         fs.integrate([nu1], T1, gamma=gamma1, h=h1, dt_fac=0.005)
         fs.integrate([nu2], T2, gamma=gamma2, h=h2, dt_fac=0.005)
         fs2 = moments.Spectrum(moments.LinearSystem_1D.steady_state_1D(n))
-        fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, h=h_func, dt_fac=0.005)
+        with self.assertWarns(UserWarning):
+            fs2.integrate(nu_func, T1 + T2, gamma=gamma_func, h=h_func, dt_fac=0.005)
 
         self.assertTrue(np.allclose(fs, fs2))
 

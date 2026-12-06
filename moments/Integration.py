@@ -2,6 +2,7 @@ import numpy as np
 import scipy as sp
 from scipy.sparse import linalg
 import copy
+import warnings
 import moments.Spectrum_mod
 from . import Numerics
 import Jackknife as jk
@@ -777,7 +778,8 @@ def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
     corners (sites monomorphic in the sample). Returns (accept, dt_next): accept is
     True if the two agree to within rtol for each entry (entries below 1e-8 times
     the largest entry are allowed proportionally larger differences), and dt_next
-    is the length to use for the next step, at most dt_max.
+    is the length to use for the next step, at most dt_max. Steps are not shortened
+    below dt_max / 2^10, and a step of that length is accepted with a warning.
     """
     corners = np.zeros(half.shape, dtype=bool)
     corners[(0,) * half.ndim] = corners[(-1,) * half.ndim] = True
@@ -788,9 +790,17 @@ def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
     # The steps are second order, so the error of the full step is about a third
     # of its difference from the two half steps.
     err = np.max(np.abs(half - full) / (3 * (atol + rtol * np.abs(half))))
-    accept = err <= 1
+    # as in the population size check, steps are not shortened below dt_max / 2^10
+    dt_min = dt_max * 0.5**10
+    accept = err <= 1 or dt <= dt_min
+    if err > 1 and dt <= dt_min:
+        warnings.warn(
+            "Adaptive time steps reached their minimum length without meeting the "
+            "error tolerance. Carefully check results. Discontinuities (e.g., a "
+            "piecewise model) can be handled by splitting the epochs."
+        )
     factor = 2 if err == 0 else min(2, max(0.2, 0.9 * err ** (-1 / 3)))
-    return accept, min(dt_max, dt * factor)
+    return accept, max(dt_min, min(dt_max, dt * factor))
 
 
 def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.1):
@@ -1108,10 +1118,12 @@ def integrate_nD(
         split_dt = 2.0 * len(n)
 
     def step(sfs, t, dt, order):
-        # One time step of length dt from time t, which is shortened if the
-        # population sizes change too much. Returns the new spectrum, the step
-        # length used, and the order of population pairs for the next step.
-        nonlocal N, Nold, Neff, dt_old, mig, mig_old, s_new, h_new, o_new
+        # Takes one time step from time t and returns the new spectrum, the length
+        # of the step taken, and the order of population pairs for the next step.
+        # That length is dt, unless the population sizes are given by a function
+        # and change by more than half from the previous step, in which case dt is
+        # halved (see the check below, which is skipped with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, mig, mig_old, s_new, h_new, o_new
         nonlocal s_old, h_old, o_old, slv, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
@@ -1123,27 +1135,22 @@ def integrate_nD(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population changes in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_nD: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population changes in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_nD" % (t,)
-                    )
-
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    print("This can cause issues in integration.")
-                    print(
-                        "consider reducing timestep factor dt_fac in integrate function"
-                    )
-                    print("currently %2.2f" % dt_fac)
-                    break
 
         # update migration matrix if callable and check non-negative rates
         if callable(mm):
@@ -1160,7 +1167,7 @@ def integrate_nD(
         # we recompute the matrix only if any parameter has changed
         if (
             t == 0.0
-            or (Nold != N).any()
+            or (Neff_old != Neff).any()
             or dt != dt_old
             or (mig != mig_old).any()
             or (s_new != s_old).any()
@@ -1219,6 +1226,7 @@ def integrate_nD(
                     sfs = _update_step2(sfs, slv, dims, order)
                     order = _permute(order)
         Nold = N
+        Neff_old = Neff
         dt_old = dt
         mig_old = mig
         s_old = s_new
@@ -1230,6 +1238,7 @@ def integrate_nD(
     t = 0.0
     sfs = sfs0
     dt_old = dt
+    Neff_old = Neff
     slv = Q = None
     dt_adapt = np.inf
     while t < Tmax:
@@ -1243,8 +1252,11 @@ def integrate_nD(
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
             full, dt, order_full = step(sfs.copy(), t, dt, order)
-            half, _, order_half = step(sfs.copy(), t, dt / 2, order)
-            half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _, order_half = step(sfs.copy(), t, dt / 2, order)
+                half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
             accept, dt_adapt = _next_time_step(full, half, dt, dt_max)
             if not accept:
                 continue
