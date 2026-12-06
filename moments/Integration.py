@@ -858,7 +858,7 @@ def _make_array_sel_dom(num_pops, gamma, h, overdominance=None):
         else:
             h = np.array([h] * num_pops)
     if callable(overdominance):
-        o_func = copy.copy(overdominance)
+        overdominance_func = copy.copy(overdominance)
         if hasattr(overdominance(0), "__len__"):
             overdominance = lambda t: np.array(overdominance_func(t))
         else:
