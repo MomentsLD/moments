@@ -4,12 +4,10 @@ from scipy.sparse import linalg
 from . import Reversible
 import moments.Spectrum_mod
 from . import Numerics
-import Jackknife as jk
 import LinearSystem_1D as ls1
-import LinearSystem_2D as ls2
 import Tridiag_solve as ts
 from . import Integration
-import copy
+import warnings
 
 # ------------------------------------------------------------------------------
 # Functions for the computation of the Phi-moments for multidimensional models
@@ -408,7 +406,7 @@ def integrate_nomig(
     h=None,
     overdominance=None,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -473,7 +471,6 @@ def integrate_nomig(
 
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = Integration._set_up_mutation_rates(
         num_pops, theta, theta_fd, theta_bd, finite_genome
@@ -500,7 +497,6 @@ def integrate_nomig(
 
     # drift
     vd = [ls1.calcD(np.array(dims[i])) for i in range(num_pops)]
-    D = [1.0 / 4 / N[i] * vd[i] for i in range(num_pops)]
 
     # selection
     if callable(s):
@@ -526,16 +522,10 @@ def integrate_nomig(
         callable(s) or callable(overdominance) or s_new[i] != 0 or o_new[i] != 0
         for i in range(num_pops)
     ]
-    sel_pops = [i for i in range(num_pops) if with_sel[i]]
-
-    # We compute the jackknife matrices for populations with selection
-    ljk = {i: jk.calcJK13(int(dims[i] - 1)) for i in sel_pops}
-    ljk2 = {i: jk.calcJK23(int(dims[i] - 1)) for i in sel_pops}
-
-    # selection: additive, dominance, and the overdominance terms
-    vs = {i: ls1.calcS(dims[i], ljk[i]) for i in sel_pops}
-    vs2 = {i: ls1.calcS2(dims[i], ljk2[i]) for i in sel_pops}
-    vs3 = {i: ls1.calcUnderdominance(dims[i], ljk2[i]) for i in sel_pops}
+    # selection matrices (additive, dominance, and under/over-dominance)
+    sel_matrices = {
+        i: ls1.selection_matrices(n[i]) for i in range(num_pops) if with_sel[i]
+    }
 
     # mutations
     if finite_genome == False:
@@ -543,16 +533,15 @@ def integrate_nomig(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, gamma, h, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # Takes one time step from time t and returns the new spectrum and the
+        # length of the step taken. That length is dt, unless the population sizes
+        # are given by a function and change by more than half from the previous
+        # step, in which case dt is halved (see the check below, which is skipped
+        # with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, s_new, h_new, o_new
+        nonlocal s_old, h_old, o_old
+        nonlocal slv, Q
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
             if np.any(N <= 0):
@@ -562,7 +551,17 @@ def integrate_nomig(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population changes in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_nomig: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 if np.any(N <= 0):
@@ -571,16 +570,6 @@ def integrate_nomig(
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_nomig" % (t,)
-                    )
-
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    break
 
         if callable(s):
             s_new = s((t + dt / 2) / 2.0)
@@ -592,7 +581,7 @@ def integrate_nomig(
         # we recompute the matrix only if any parameter has changed
         if (
             t == 0.0
-            or (Nold != N).any()
+            or (Neff_old != Neff).any()
             or dt != dt_old
             or (s_new != s_old).any()
             or (h_new != h_old).any()
@@ -603,10 +592,13 @@ def integrate_nomig(
             M = []
             for i in range(num_pops):
                 if with_sel[i]:
-                    S1 = s_new[i] * h_new[i] * vs[i]
-                    S2 = s_new[i] * (1 - 2.0 * h_new[i]) * vs2[i]
-                    S3 = h_new[i] * o_new[i] * vs3[i]
-                    M.append(D[i] + S1 + S2 + S3)
+                    S1, S2, S3 = sel_matrices[i]
+                    M.append(
+                        D[i]
+                        + s_new[i] * h_new[i] * S1
+                        + s_new[i] * (1 - 2.0 * h_new[i]) * S2
+                        + h_new[i] * o_new[i] * S3
+                    )
                 else:
                     M.append(D[i])
             # system inversion for backward scheme
@@ -623,26 +615,56 @@ def integrate_nomig(
                 for i in range(len(n))
             ]
 
-        # drift, selection and migration (depends on the dimension)
+        # drift and selection (depends on the dimension)
         if len(n) == 1:
-            sfs = Q[0].dot(sfs)
             if finite_genome == False:
-                sfs = slv[0](sfs + dt * B)
+                sfs = slv[0](Q[0].dot(sfs) + dt * B)
             else:
-                sfs = slv[0](sfs + (dt * B).dot(sfs))
+                sfs = slv[0](Q[0].dot(sfs) + (dt * B).dot(sfs))
         elif len(n) > 1:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2(sfs, slv)
         Nold = N
-        t += dt
+        Neff_old = Neff
+        dt_old = dt
         s_old = s_new
         h_old = h_new
         o_old = o_new
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    Neff_old = Neff
+    slv = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        dt_max = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _ = step(sfs, t, dt / 2)
+                half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
+        t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)
@@ -656,7 +678,7 @@ def integrate_neutral(
     tf,
     dt_fac=0.1,
     theta=1.0,
-    adapt_tstep=False,
+    adapt_dt=False,
     finite_genome=False,
     theta_fd=None,
     theta_bd=None,
@@ -701,7 +723,6 @@ def integrate_neutral(
     dt = Tmax * dt_fac
     # dimensions of the sfs
     dims = np.array(n + np.ones(num_pops), dtype=int)
-    d = int(np.prod(dims))
 
     u, v = Integration._set_up_mutation_rates(
         num_pops, theta, theta_fd, theta_bd, finite_genome
@@ -738,16 +759,13 @@ def integrate_neutral(
     else:
         B = Reversible._calcB_FB(dims, u, v)
 
-    # time loop:
-    t = 0.0
-    sfs = sfs0
-    while t < Tmax:
-        dt_old = dt
-        # dt = compute_dt(sfs.shape, N, 0, 0, 0, Tmax * dt_fac)
-        dt = min(Integration.compute_dt(N), Tmax * dt_fac)
-        if t + dt > Tmax:
-            dt = Tmax - t
-
+    def step(sfs, t, dt):
+        # Takes one time step from time t and returns the new spectrum and the
+        # length of the step taken. That length is dt, unless the population sizes
+        # are given by a function and change by more than half from the previous
+        # step, in which case dt is halved (see the check below, which is skipped
+        # with adapt_dt).
+        nonlocal N, Nold, Neff, Neff_old, dt_old, A, Di, C, Q
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -758,7 +776,17 @@ def integrate_neutral(
             n_iter_max = 10
             n_iter = 0
             acceptable_change = 0.5
-            while np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+            while not adapt_dt and np.max(np.abs(N - Nold) / Nold) > acceptable_change:
+                if n_iter >= n_iter_max:
+                    # failed to find timestep that kept population changes in check.
+                    warnings.warn(
+                        f"Large change in population size at time t = {t / 2:.2f} in "
+                        f"integrate_neutral: from {Nold} to {N}, a relative change of "
+                        f"{np.max(np.abs(N - Nold) / Nold):.2f}. Carefully check results. "
+                        "Discontinuities (e.g., a piecewise model) can be handled by "
+                        "splitting the epochs."
+                    )
+                    break
                 dt /= 2
                 N = np.array(Npop((t + dt) / 2.0))
                 if np.any(N <= 0):
@@ -767,21 +795,9 @@ def integrate_neutral(
                 Neff = Numerics.compute_N_effective(Npop, 0.5 * t, 0.5 * (t + dt))
 
                 n_iter += 1
-                if n_iter >= n_iter_max:
-                    # failed to find timestep that kept population shanges in check.
-                    print(
-                        "warning: large change size at time"
-                        + " t = %2.2f in function integrate_neutral" % (t,)
-                    )
 
-                    print("N_old, ", Nold, "N_new", N)
-                    print("relative change", np.max(np.abs(N - Nold) / Nold))
-                    break
-
-        # we recompute the matrix only if N has changed...
-        if (
-            t == 0.0 or (Nold != N).any() or dt != dt_old
-        ):  # SG not sure why dt_old is involved here.
+        # we recompute the matrices only if the effective sizes or the step changed
+        if t == 0.0 or (Neff_old != Neff).any() or dt != dt_old:
             A = [-0.5 * dt / 4 / Neff[i] * diags[i][0] for i in range(len(n))]
             Di = [
                 np.ones(dims[i]) - 0.5 * dt / 4 / Neff[i] * diags[i][1]
@@ -792,12 +808,14 @@ def integrate_neutral(
             for i in range(len(n)):
                 ts.factor(A[i], Di[i], C[i])
             if len(n) > 1:
+                # Q is tridiagonal, so we keep it sparse
                 Q = [
-                    np.eye(dims[i]) + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i].toarray())
+                    sp.sparse.identity(dims[i], format="csc")
+                    + 0.5 * dt * (1.0 / 4 / Neff[i] * vd[i])
                     for i in range(len(n))
                 ]
 
-        # drift, selection and migration (depends on the dimension)
+        # drift (depends on the dimension)
         if len(n) == 1:
             # With P = I - dt/2 D and Q = I + dt/2 D = 2I - P, the step
             # P^-1 (Q sfs + b) equals P^-1 (2 sfs + b) - sfs, so Q is not needed.
@@ -806,19 +824,48 @@ def integrate_neutral(
             else:
                 sfs = ts.solve(A[0], Di[0], C[0], 2 * sfs + (dt * B).dot(sfs)) - sfs
         else:
-            sfs = _update_step1(sfs, Q)
             if finite_genome == False:
+                sfs = _update_step1(sfs, Q)
                 sfs = sfs + dt * B
             else:
-                for i in range(len(n)):
-                    sfs = sfs + (dt * B[i]).dot(sfs.flatten()).reshape(n + 1)
+                mutations = sum((dt * B[i]).dot(sfs.flatten()) for i in range(len(n)))
+                sfs = _update_step1(sfs, Q) + mutations.reshape(n + 1)
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
+        Neff_old = Neff
+        dt_old = dt
+        return sfs, dt
+
+    # time loop:
+    t = 0.0
+    sfs = sfs0
+    dt_old = dt
+    Neff_old = Neff
+    A = Di = C = Q = None
+    dt_adapt = np.inf
+    while t < Tmax:
+        dt_max = min(Integration.compute_dt(N), Tmax * dt_fac)
+        dt = min(dt_max, dt_adapt)
+        if t + dt > Tmax:
+            dt = Tmax - t
+        if not adapt_dt:
+            sfs, dt = step(sfs, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            full, dt = step(sfs, t, dt)
+            # warnings are only issued for the full step
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                half, _ = step(sfs, t, dt / 2)
+                half, _ = step(half, t + dt / 2, dt / 2)
+            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
+            if not accept:
+                continue
+            sfs = full
         t += dt
 
     if finite_genome == False:
         return moments.Spectrum_mod.Spectrum(sfs)
     else:
         return moments.Spectrum_mod.Spectrum(sfs, mask_corners=False)
-
-    return Spectrum_mod.Spectrum(sfs)

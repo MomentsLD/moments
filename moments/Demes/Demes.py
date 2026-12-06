@@ -29,6 +29,8 @@ def SFS(
     reversible=False,
     L=1,
     mutation_time_windows=None,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Compute the SFS from a ``demes``-specified demographic model.
@@ -117,6 +119,14 @@ def SFS(
         from mutation originating from time zero to the first non-zero specified
         time.
     :type mutation_time_windows: list of floats
+    :param dt_fac: The timestep factor used when integrating each epoch, default
+        0.02 (see :meth:`moments.Spectrum.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). This is likely needed for large sample
+        sizes (thousands or more) with changes in population size, and probably also
+        with strong selection or migration. Defaults to False.
+    :type adapt_dt: bool, optional
     :return: A ``moments`` site frequency spectrum, with dimension equal to the
         length of ``sampled_demes``, and shape equal to ``sample_sizes`` plus one
         in each dimension, indexing the allele frequency in each deme from 0
@@ -343,6 +353,8 @@ def SFS(
         h=h,
         reversible=reversible,
         mutation_time_windows=mutation_time_windows,
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
     )
 
     if mutation_time_windows is None:
@@ -1185,6 +1197,8 @@ def _compute_sfs(
     h=None,
     reversible=False,
     mutation_time_windows=None,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Integrates using moments to find the SFS for given demo events, etc
@@ -1271,11 +1285,21 @@ def _compute_sfs(
                     finite_genome=True,
                     theta_fd=theta_fd,
                     theta_bd=theta_bd,
+                    dt_fac=dt_fac,
+                    adapt_dt=adapt_dt,
                 )
             else:
                 if mutation_time_windows is None:
                     fs.integrate(
-                        nu, T, m=M, frozen=frozen, gamma=gamma_int, h=h_int, theta=theta
+                        nu,
+                        T,
+                        m=M,
+                        frozen=frozen,
+                        gamma=gamma_int,
+                        h=h_int,
+                        theta=theta,
+                        dt_fac=dt_fac,
+                        adapt_dt=adapt_dt,
                     )
                 else:
                     for i in range(len(fs)):
@@ -1289,6 +1313,8 @@ def _compute_sfs(
                             gamma=gamma_int,
                             h=h_int,
                             theta=this_theta,
+                            dt_fac=dt_fac,
+                            adapt_dt=adapt_dt,
                         )
 
         events = demo_events[interval[1]]
