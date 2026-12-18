@@ -519,9 +519,10 @@ def merge_2D_to_1D(sfs):
     data_2D.unmask_all()
     dim1, dim2 = data_2D.shape
     data = np.zeros(dim1 + dim2 - 1)
-    for k in range(dim1):
-        for l in range(dim2):
-            data[k + l] += data_2D[k, l]
+    k = np.arange(dim1)[:, np.newaxis]
+    l = np.arange(dim2)[np.newaxis, :]
+    # adds each entry [k, l] to data[k + l], in the same order as looping over k, l
+    np.add.at(data, k + l, data_2D.data)
 
     data = Spectrum_mod.Spectrum(data, mask_corners=False)
     if mask_lost == True:
@@ -577,28 +578,30 @@ def __migrate_1__(sfs, source_population_index, target_population_index):
 
     new_ns[source_population_index] -= 1
     new_ns[target_population_index] += 1
-    new_sfs = Spectrum_mod.Spectrum(np.zeros(new_ns), pop_ids=sfs.pop_ids)
+    # the arithmetic uses plain arrays, which is faster than with masked arrays
+    data = sfs.data
+    new_data = np.zeros(new_ns)
 
     # We first suppose that we pick a reference allele.
 
     # since we picked a reference allele, there can be no contribution from the
     # sfs[:,:,ns[source_population_index],:,:], which would have all alts
 
-    new_sfs[__drop_last_slice__(new_sfs, target_population_index)] = (
-        sfs[__drop_last_slice__(sfs, source_population_index)].swapaxes(
+    new_data[__drop_last_slice__(new_data, target_population_index)] = (
+        data[__drop_last_slice__(data, source_population_index)].swapaxes(
             source_population_index, -1
         )
         * (1 - np.arange(M) * 1.0 / M)
     ).swapaxes(source_population_index, -1)
 
-    new_sfs[__drop_first_slice__(new_sfs, target_population_index)] += (
-        sfs[__drop_first_slice__(sfs, source_population_index)].swapaxes(
+    new_data[__drop_first_slice__(new_data, target_population_index)] += (
+        data[__drop_first_slice__(data, source_population_index)].swapaxes(
             source_population_index, -1
         )
         * (np.arange(1, M + 1) * 1.0 / M)
     ).swapaxes(source_population_index, -1)
 
-    return new_sfs
+    return Spectrum_mod.Spectrum(new_data, pop_ids=sfs.pop_ids)
 
 
 def __nnls_mod__(A, b):
