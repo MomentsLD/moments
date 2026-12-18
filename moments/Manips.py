@@ -62,11 +62,13 @@ def split_1D_to_2D(sfs, n1, n2):
     data_1D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_2D = np.zeros((n1 + 1, n2 + 1))
-    for i in range(n1 + 1):
-        for j in range(n2 + 1):
-            log_entry = _log_comb(n1, i) + _log_comb(n2, j) - _log_comb(n1 + n2, i + j)
-            data_2D[i, j] = data_1D.data[i + j] * np.exp(log_entry)
+    i = np.arange(n1 + 1)[:, np.newaxis]
+    j = np.arange(n2 + 1)[np.newaxis, :]
+    # the weights are computed in place, to limit memory use
+    data_2D = _log_comb(n1, i) + _log_comb(n2, j)
+    data_2D -= _log_comb(n1 + n2, np.arange(n1 + n2 + 1))[i + j]
+    np.exp(data_2D, out=data_2D)
+    data_2D *= data_1D.data[i + j]
 
     data_2D = Spectrum_mod.Spectrum(data_2D, mask_corners=False)
     if mask_lost == True:
@@ -118,13 +120,12 @@ def split_2D_to_3D_2(sfs, n2new, n3):
     data_2D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_3D = np.zeros((n1 + 1, n2new + 1, n3 + 1))
-    for i in range(n2new + 1):
-        for j in range(n3 + 1):
-            log_entry_weight = (
-                _log_comb(n2new, i) + _log_comb(n3, j) - _log_comb(n2new + n3, i + j)
-            )
-            data_3D[:, i, j] = data_2D.data[:, i + j] * np.exp(log_entry_weight)
+    i = np.arange(n2new + 1)[:, np.newaxis]
+    j = np.arange(n3 + 1)[np.newaxis, :]
+    log_entry_weight = (
+        _log_comb(n2new, i) + _log_comb(n3, j) - _log_comb(n2new + n3, i + j)
+    )
+    data_3D = data_2D.data[:, i + j] * np.exp(log_entry_weight)
 
     data_3D = Spectrum_mod.Spectrum(data_3D, mask_corners=False)
     if mask_lost == True:
@@ -176,13 +177,14 @@ def split_2D_to_3D_1(sfs, n1new, n3):
     data_2D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_3D = np.zeros((n1new + 1, n2 + 1, n3 + 1))
-    for i in range(n1new + 1):
-        for j in range(n3 + 1):
-            log_entry_weight = (
-                _log_comb(n1new, i) + _log_comb(n3, j) - _log_comb(n1new + n3, i + j)
-            )
-            data_3D[i, :, j] = data_2D.data[i + j, :] * np.exp(log_entry_weight)
+    # i, k, and j index the three axes of the new spectrum
+    i = np.arange(n1new + 1)[:, np.newaxis, np.newaxis]
+    k = np.arange(n2 + 1)[np.newaxis, :, np.newaxis]
+    j = np.arange(n3 + 1)[np.newaxis, np.newaxis, :]
+    log_entry_weight = (
+        _log_comb(n1new, i) + _log_comb(n3, j) - _log_comb(n1new + n3, i + j)
+    )
+    data_3D = data_2D.data[i + j, k] * np.exp(log_entry_weight)
 
     data_3D = Spectrum_mod.Spectrum(data_3D, mask_corners=False)
     if mask_lost == True:
@@ -239,13 +241,12 @@ def split_3D_to_4D_3(sfs, n3new, n4, model_update=True):
     data_3D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_4D = np.zeros((n1 + 1, n2 + 1, n3new + 1, n4 + 1))
-    for i in range(n3new + 1):
-        for j in range(n4 + 1):
-            log_entry_weight = (
-                _log_comb(n3new, i) + _log_comb(n4, j) - _log_comb(n3new + n4, i + j)
-            )
-            data_4D[:, :, i, j] = data_3D.data[:, :, i + j] * np.exp(log_entry_weight)
+    i = np.arange(n3new + 1)[:, np.newaxis]
+    j = np.arange(n4 + 1)[np.newaxis, :]
+    log_entry_weight = (
+        _log_comb(n3new, i) + _log_comb(n4, j) - _log_comb(n3new + n4, i + j)
+    )
+    data_4D = data_3D.data[:, :, i + j] * np.exp(log_entry_weight)
 
     data_4D = Spectrum_mod.Spectrum(data_4D, mask_corners=False)
     if mask_lost == True:
@@ -303,15 +304,12 @@ def split_4D_to_5D_4(sfs, n4new, n5, model_update=True):
     data_4D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_5D = np.zeros((n1 + 1, n2 + 1, n3 + 1, n4new + 1, n5 + 1))
-    for i in range(n4new + 1):
-        for j in range(n5 + 1):
-            log_entry_weight = (
-                _log_comb(n4new, i) + _log_comb(n5, j) - _log_comb(n4new + n5, i + j)
-            )
-            data_5D[:, :, :, i, j] = data_4D.data[:, :, :, i + j] * np.exp(
-                log_entry_weight
-            )
+    i = np.arange(n4new + 1)[:, np.newaxis]
+    j = np.arange(n5 + 1)[np.newaxis, :]
+    log_entry_weight = (
+        _log_comb(n4new, i) + _log_comb(n5, j) - _log_comb(n4new + n5, i + j)
+    )
+    data_5D = data_4D.data[:, :, :, i + j] * np.exp(log_entry_weight)
 
     data_5D = Spectrum_mod.Spectrum(data_5D, mask_corners=False)
     if mask_lost == True:
@@ -365,15 +363,14 @@ def split_4D_to_5D_3(sfs, n3new, n5):
     data_4D.unmask_all()
 
     # then we compute the joint fs resulting from the split
-    data_5D = np.zeros((n1 + 1, n2 + 1, n3new + 1, n4 + 1, n5 + 1))
-    for i in range(n3new + 1):
-        for j in range(n5 + 1):
-            log_entry_weight = (
-                _log_comb(n3new, i) + _log_comb(n5, j) - _log_comb(n3new + n5, i + j)
-            )
-            data_5D[:, :, i, :, j] = data_4D.data[:, :, i + j, :] * np.exp(
-                log_entry_weight
-            )
+    # i, k, and j index the last three axes of the new spectrum
+    i = np.arange(n3new + 1)[:, np.newaxis, np.newaxis]
+    k = np.arange(n4 + 1)[np.newaxis, :, np.newaxis]
+    j = np.arange(n5 + 1)[np.newaxis, np.newaxis, :]
+    log_entry_weight = (
+        _log_comb(n3new, i) + _log_comb(n5, j) - _log_comb(n3new + n5, i + j)
+    )
+    data_5D = data_4D.data[:, :, i + j, k] * np.exp(log_entry_weight)
 
     data_5D = Spectrum_mod.Spectrum(data_5D, mask_corners=False)
     if mask_lost == True:
@@ -463,6 +460,8 @@ def split_by_index(sfs, idx, n0, n1):
     Npop = sfs.Npop
     if idx < 0 or idx + 1 > Npop:
         raise ValueError(f"Cannot split index {idx} in SFS of size {sfs.Npop}")
+    if n0 < 0 or n1 < 0:
+        raise ValueError(f"Cannot split into negative sample sizes {n0} and {n1}")
 
     if Npop == 1:
         sfs_split = split_1D_to_2D(sfs, n0, n1)
