@@ -222,10 +222,6 @@ def drift_ld(num_pops, nus, frozen=None):
                 row.append(ii)
                 col.append(names.index("pi2_{0}_{1}_{2}_{2}".format(pop1, pop2, pop3)))
                 data.append(-1.0 / nus[pop3])
-            else:
-                if len(set([pop1, pop2, pop3, pop4])) < 4:
-                    print("oh no")
-                    print(pop1, pop2, pop3, pop4)
 
     return csc_matrix((data, (row, col)), shape=(len(names), len(names)))
 
@@ -919,8 +915,6 @@ def migration_ld(num_pops, mig_mat, frozen=None):
                         )
 
             else:
-                if len(set([pop1, pop2, pop3, pop4])) != 4:
-                    print("fucked up again")
                 for ss in range(num_pops):
                     if ss != pop1:
                         M[ii, Y_indexes["pi2"][(pop1, pop2, pop3, pop4)]] -= mig_mat[
@@ -2480,9 +2474,6 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ] += (
                         1 - f
                     )
-
-                else:
-                    print("missed a Dz: ", mom_to)
 
             elif mom_name == "pi2":
                 i1 = int(mom_to.split("_")[1])
@@ -4913,6 +4904,4 @@ def admix_ld(num_pops, pop1, pop2, f):
                             1 - f
                         )
 
-                else:
-                    print("missed a pi2 : ", mom_to)
     return A

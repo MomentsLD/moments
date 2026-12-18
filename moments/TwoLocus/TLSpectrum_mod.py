@@ -2,6 +2,7 @@
 Contains two locus spectrum object
 """
 
+import warnings
 import logging
 
 logging.basicConfig()
@@ -604,7 +605,7 @@ def %(method)s(self, other):
             gamma = 0.0
         if rho == None:
             rho = 0.0
-            print("Warning: rho was not specified. Simulating with rho = 0")
+            warnings.warn("rho was not specified. Simulating with rho = 0")
 
         self.data[:] = Integration.integrate(
             self.data,

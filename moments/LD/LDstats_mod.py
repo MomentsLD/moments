@@ -629,7 +629,7 @@ class LDstats(list):
             # get the pop_ids
             pop_ids = line_spl[1:]
             if num_pops != len(pop_ids):
-                print("Warning: num_pops does not match number of pop_ids.")
+                warnings.warn("num_pops does not match number of pop_ids.")
         else:
             pop_ids = None
 

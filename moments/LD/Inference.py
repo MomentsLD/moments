@@ -514,7 +514,6 @@ def _object_func(
 
     # Bad result
     if np.isnan(result):
-        print("got bad results...")
         result = _out_of_bounds_val
 
     if (verbose > 0) and (_counter % verbose == 0):

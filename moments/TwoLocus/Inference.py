@@ -63,8 +63,7 @@ def ll_over_rho_bins(model_list, data_list):
     Input list of models for rho bins, and list of data for rho bins
     """
     if len(model_list) != len(data_list):
-        print("model list and data list must be of same length")
-        return 0
+        raise ValueError("model list and data list must be of same length")
     LL = 0
     for ii in range(len(model_list)):
         LL += ll(model_list[ii], data_list[ii])
@@ -77,8 +76,7 @@ def ll_over_rho_bins_multinom(model_list, data_list):
     Input list of models for rho bins, and list of data for rho bins
     """
     if len(model_list) != len(data_list):
-        print("model list and data list must be of same length")
-        return 0
+        raise ValueError("model list and data list must be of same length")
     LL = 0
     for ii in range(len(model_list)):
         LL += ll_multinom(model_list[ii], data_list[ii])
