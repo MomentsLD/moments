@@ -239,5 +239,44 @@ class ReversibleEquilibrium(unittest.TestCase):
                 )
 
 
+class ReversibleTimeSteps(unittest.TestCase):
+    def test_second_order_in_time(self):
+        # Under exponential growth, the error of a second-order method shrinks about
+        # fourfold when the time step is halved (only twofold for first order).
+        # Errors are measured against much smaller steps, for each integrator.
+        theta_fd, theta_bd = 0.05, 0.1
+        cases = [
+            # (sample sizes, other arguments), and the integrator used
+            ([100], {}),  # integrate_neutral
+            ([100], {"gamma": -1}),  # integrate_nomig
+            ([30, 30], {}),  # integrate_neutral
+            ([30, 30], {"m": [[0, 1], [1, 0]]}),  # integrate_nD
+        ]
+        for ns, kwargs in cases:
+            nu = lambda t: [10 ** (t / 0.1)] + [1] * (len(ns) - 1)
+
+            def run(dt_fac):
+                x = moments.LinearSystem_1D.steady_state_1D_reversible(
+                    sum(ns), theta_fd=theta_fd, theta_bd=theta_bd
+                )
+                fs = moments.Spectrum(x, mask_corners=False)
+                if len(ns) == 2:
+                    fs = fs.split(0, ns[0], ns[1])
+                fs.integrate(
+                    nu,
+                    0.1,
+                    dt_fac=dt_fac,
+                    finite_genome=True,
+                    theta_fd=theta_fd,
+                    theta_bd=theta_bd,
+                    **kwargs,
+                )
+                return fs.data
+
+            ref = run(0.0005)
+            error = lambda dt_fac: np.max(np.abs(run(dt_fac) / ref - 1))
+            self.assertGreater(error(0.004) / error(0.002), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

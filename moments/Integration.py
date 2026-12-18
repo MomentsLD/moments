@@ -7,7 +7,6 @@ import moments.Spectrum_mod
 from . import Numerics
 import Jackknife as jk
 import LinearSystem_2D as ls2
-from . import Reversible
 
 # ------------------------------------------------------------------------------
 # Functions for the computation of the Phi-moments for multidimensional models:
@@ -1083,11 +1082,22 @@ def integrate_nD(
     # migration
     vm = _calcM(dims, ljk if with_mig else [None] * len(dims))
 
-    # mutations
+    # mutations: with infinite sites, B is the vector of new mutations added in each
+    # step. Like drift, the reversible mutation operator is tridiagonal along each
+    # population's axis. vb holds, for each pair of populations, the sum of both
+    # populations' mutation matrices on the pair's spectrum, which is added to the
+    # pair's drift matrices below, so that mutations are part of the Crank-Nicolson
+    # step.
     if finite_genome == False:
         B = _calcB(dims, u)
     else:
-        B = Reversible._calcB_FB(dims, u, v)
+        vb = []
+        for i in range(len(dims)):
+            for j in range(i + 1, len(dims)):
+                pair = np.array([dims[i], dims[j]])
+                vb.append(
+                    ls2.calcB_FB1(pair, u[i], v[i]) + ls2.calcB_FB2(pair, u[j], v[j])
+                )
 
     # indexes for the permutation trick
     order = list(range(nbp))
@@ -1155,6 +1165,8 @@ def integrate_nD(
             or (o_new != o_old).any()
         ):
             D = _buildD(vd, dims, Neff)
+            if finite_genome:
+                D = [D[i] + vb[i] for i in range(nbp)]
             Mi = _buildM(vm, dims, mig)
             S1 = _buildS(vs, dims, s_new, h_new)
             S2 = _buildS2(vs2, dims, s_new, h_new)
@@ -1184,20 +1196,12 @@ def integrate_nD(
             ]
 
         # drift, selection and migration
-        if finite_genome == False:
-            for i in range(int(split_dt)):
-                sfs = _update_step1(sfs, Q, dims, order)
+        for i in range(int(split_dt)):
+            sfs = _update_step1(sfs, Q, dims, order)
+            if finite_genome == False:
                 sfs += dt / split_dt * B
-                sfs = _update_step2(sfs, slv, dims, order)
-                order = _permute(order)
-        else:
-            for i in range(int(split_dt)):
-                mutations = sum(
-                    (dt / split_dt * B[j]).dot(sfs.flatten()) for j in range(len(n))
-                )
-                sfs = _update_step1(sfs, Q, dims, order) + mutations.reshape(n + 1)
-                sfs = _update_step2(sfs, slv, dims, order)
-                order = _permute(order)
+            sfs = _update_step2(sfs, slv, dims, order)
+            order = _permute(order)
         Nold = N
         Neff_old = Neff
         dt_old = dt
