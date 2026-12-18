@@ -10,6 +10,7 @@ coefficients at the two loci and epistasis). :func:`equilibrium` also accepts
 ``sel_params_general``, which allows for dominance.
 """
 
+import warnings
 import numpy as np
 import moments.TwoLocus.Integration
 import moments.TwoLocus
@@ -104,7 +105,7 @@ def equilibrium(
     :returns: The equilibrium spectrum, as a :class:`moments.TwoLocus.TLSpectrum`.
     """
     if rho == None:
-        print("Warning: no rho value set. Simulating with rho = 0.")
+        warnings.warn("No rho value set. Simulating with rho = 0.")
         rho = 0.0
 
     gamma = _make_floats(gamma)
@@ -171,7 +172,7 @@ def two_epoch(params, ns, rho=None, theta=1.0, gamma=None, sel_params=None):
     """
     nu, T = params
     if rho == None:
-        print("Warning: no rho value set. Simulating with rho = 0.")
+        warnings.warn("No rho value set. Simulating with rho = 0.")
         rho = 0.0
 
     if gamma == None:
@@ -216,7 +217,7 @@ def three_epoch(params, ns, rho=None, theta=1.0, gamma=None, sel_params=None):
     """
     nu1, nu2, T1, T2 = params
     if rho == None:
-        print("Warning: no rho value set. Simulating with rho = 0.")
+        warnings.warn("No rho value set. Simulating with rho = 0.")
         rho = 0.0
 
     if gamma == None:
@@ -262,7 +263,7 @@ def growth(params, ns, rho=None, theta=1.0, gamma=None, sel_params=None):
     """
     nu, T = params
     if rho == None:
-        print("Warning: no rho value set. Simulating with rho = 0.")
+        warnings.warn("No rho value set. Simulating with rho = 0.")
         rho = 0.0
 
     if gamma == None:
@@ -308,7 +309,7 @@ def bottlegrowth(params, ns, rho=None, theta=1.0, gamma=None, sel_params=None):
     """
     nuB, nuF, T = params
     if rho == None:
-        print("Warning: no rho value set. Simulating with rho = 0.")
+        warnings.warn("No rho value set. Simulating with rho = 0.")
         rho = 0.0
 
     if gamma == None:
