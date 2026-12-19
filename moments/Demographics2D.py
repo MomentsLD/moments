@@ -25,7 +25,7 @@ def snm(ns, pop_ids=None):
     return fs
 
 
-def bottlegrowth(params, ns, pop_ids=None):
+def bottlegrowth(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     params = (nuB, nuF, T)
 
@@ -44,14 +44,20 @@ def bottlegrowth(params, ns, pop_ids=None):
     :param params: List of parameters, (nuB, nuF, T).
     :param ns: List of population sizes in first and second populations.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
     nuB, nuF, T = params
-    return bottlegrowth_split_mig((nuB, nuF, 0, T, 0), ns, pop_ids=pop_ids)
+    return bottlegrowth_split_mig(
+        (nuB, nuF, 0, T, 0), ns, pop_ids=pop_ids, dt_fac=dt_fac, adapt_dt=adapt_dt
+    )
 
 
-def bottlegrowth_split(params, ns, pop_ids=None):
+def bottlegrowth_split(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     params = (nuB, nuF, T, Ts)
 
@@ -69,14 +75,20 @@ def bottlegrowth_split(params, ns, pop_ids=None):
 
     :param ns: List of population sizes in first and second populations.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
     nuB, nuF, T, Ts = params
-    return bottlegrowth_split_mig((nuB, nuF, 0.0, T, Ts), ns, pop_ids=pop_ids)
+    return bottlegrowth_split_mig(
+        (nuB, nuF, 0.0, T, Ts), ns, pop_ids=pop_ids, dt_fac=dt_fac, adapt_dt=adapt_dt
+    )
 
 
-def bottlegrowth_split_mig(params, ns, pop_ids=None):
+def bottlegrowth_split_mig(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     params = (nuB, nuF, m, T, Ts)
     ns = [n1, n2]
@@ -95,6 +107,10 @@ def bottlegrowth_split_mig(params, ns, pop_ids=None):
 
     :param ns: List of population sizes in first and second populations.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
@@ -102,17 +118,19 @@ def bottlegrowth_split_mig(params, ns, pop_ids=None):
     nu_func = lambda t: [nuB * numpy.exp(numpy.log(nuF / nuB) * t / T)]
     sts = moments.LinearSystem_1D.steady_state_1D(ns[0] + ns[1])
     fs = moments.Spectrum(sts)
-    fs.integrate(nu_func, T - Ts, dt_fac=0.01)
+    fs.integrate(nu_func, T - Ts, dt_fac=dt_fac, adapt_dt=adapt_dt)
     # we split the population
     fs = moments.Manips.split_1D_to_2D(fs, ns[0], ns[1])
     nu0 = nu_func(T - Ts)[0]
     nu_func = lambda t: 2 * [nu0 * numpy.exp(numpy.log(nuF / nu0) * t / Ts)]
-    fs.integrate(nu_func, Ts, m=numpy.array([[0, m], [m, 0]]))
+    fs.integrate(
+        nu_func, Ts, m=numpy.array([[0, m], [m, 0]]), dt_fac=dt_fac, adapt_dt=adapt_dt
+    )
     fs.pop_ids = pop_ids
     return fs
 
 
-def split_mig(params, ns, pop_ids=None):
+def split_mig(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     Split into two populations of specifed size, with migration.
 
@@ -128,6 +146,10 @@ def split_mig(params, ns, pop_ids=None):
         - m: Migration rate between populations (2*Na*m)
     :param ns: List of length two specifying sample sizes n1 and n2.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
@@ -135,12 +157,14 @@ def split_mig(params, ns, pop_ids=None):
     sts = moments.LinearSystem_1D.steady_state_1D(ns[0] + ns[1])
     fs = moments.Spectrum(sts)
     fs = moments.Manips.split_1D_to_2D(fs, ns[0], ns[1])
-    fs.integrate([nu1, nu2], T, m=numpy.array([[0, m], [m, 0]]))
+    fs.integrate(
+        [nu1, nu2], T, m=numpy.array([[0, m], [m, 0]]), dt_fac=dt_fac, adapt_dt=adapt_dt
+    )
     fs.pop_ids = pop_ids
     return fs
 
 
-def IM(params, ns, pop_ids=None):
+def IM(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     Isolation-with-migration model with exponential pop growth.
 
@@ -158,6 +182,10 @@ def IM(params, ns, pop_ids=None):
         - m21: Migration from pop 1 to pop 2
     :param ns: List of population sizes in first and second populations.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
@@ -168,12 +196,18 @@ def IM(params, ns, pop_ids=None):
     nu1_func = lambda t: s * (nu1 / s) ** (t / T)
     nu2_func = lambda t: (1 - s) * (nu2 / (1 - s)) ** (t / T)
     nu_func = lambda t: [nu1_func(t), nu2_func(t)]
-    fs.integrate(nu_func, T, dt_fac=0.01, m=numpy.array([[0, m12], [m21, 0]]))
+    fs.integrate(
+        nu_func,
+        T,
+        m=numpy.array([[0, m12], [m21, 0]]),
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     fs.pop_ids = pop_ids
     return fs
 
 
-def IM_pre(params, ns, pop_ids=None):
+def IM_pre(params, ns, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     params = (nuPre, TPre, s, nu1, nu2, T, m12, m21)
 
@@ -194,19 +228,29 @@ def IM_pre(params, ns, pop_ids=None):
 
     :param ns: List of population sizes in first and second populations.
     :param pop_ids: List of population IDs.
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.Spectrum.integrate`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.Spectrum.integrate`). Defaults to False.
     """
     if pop_ids is not None and len(pop_ids) != 2:
         raise ValueError("pop_ids must be a list of two population IDs")
     nuPre, TPre, s, nu1, nu2, T, m12, m21 = params
     sts = moments.LinearSystem_1D.steady_state_1D(ns[0] + ns[1])
     fs = moments.Spectrum(sts)
-    fs.integrate([nuPre], TPre, dt_fac=0.01)
+    fs.integrate([nuPre], TPre, dt_fac=dt_fac, adapt_dt=adapt_dt)
     fs = moments.Manips.split_1D_to_2D(fs, ns[0], ns[1])
     nu1_0 = nuPre * s
     nu2_0 = nuPre * (1 - s)
     nu1_func = lambda t: nu1_0 * (nu1 / nu1_0) ** (t / T)
     nu2_func = lambda t: nu2_0 * (nu2 / nu2_0) ** (t / T)
     nu_func = lambda t: [nu1_func(t), nu2_func(t)]
-    fs.integrate(nu_func, T, dt_fac=0.01, m=numpy.array([[0, m12], [m21, 0]]))
+    fs.integrate(
+        nu_func,
+        T,
+        m=numpy.array([[0, m12], [m21, 0]]),
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     fs.pop_ids = pop_ids
     return fs

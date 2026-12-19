@@ -2,6 +2,7 @@ import numpy as np
 
 import copy
 import itertools
+import warnings
 from scipy.sparse import identity
 from scipy.sparse.linalg import factorized
 from scipy.sparse import csc_matrix
@@ -201,15 +202,15 @@ def integrate(
     num_pops=None,
     selfing=None,
     frozen=None,
+    adapt_dt=False,
 ):
     if num_pops == None:
         num_pops = len(nu)
 
+    # the LD statistics for a single rho are handled as a list of length one
     h = Y[-1]
-    if len(Y) == 2:
-        y = Y[0]
-    else:
-        ys = Y[:-1]
+    ys = Y[:-1]
+    rhos = [] if rho is None else [rho] if np.isscalar(rho) else rho
 
     if callable(nu):
         nus = nu(0)
@@ -217,99 +218,100 @@ def integrate(
         nus = [float(nu_pop) for nu_pop in nu]
 
     Uh, Uld = mutation(num_pops, theta, frozen=frozen, selfing=selfing, rho=rho)
+    R = recombination(num_pops, rho=rhos, frozen=frozen, selfing=selfing)
+    with_migration = num_pops > 1 and m is not None and np.any(np.array(m) != 0)
+    if with_migration:
+        Mh, Mld = migration(num_pops, m, frozen=frozen, rho=rho)
 
-    if rho is not None:
-        # if rho is a scalar, return single matrix, if rho is a list,
-        # returns list of matrices
-        R = recombination(num_pops, rho=rho, frozen=frozen, selfing=selfing)
+    # The transition matrices are rebuilt when the population sizes change, and
+    # solvers holds the Crank-Nicolson matrices for the two most recent step
+    # lengths dt used with the current sizes (with adapt_dt, a step and its half).
+    # Older ones are dropped, as the factorizations can take a lot of memory.
+    nus_last = None
+    solvers = {}
 
-    if num_pops > 1 and m is not None:
-        if np.any(np.array(m) != 0):
-            Mh, Mld = migration(num_pops, m, frozen=frozen, rho=rho)
-
-    dt = T * dt_fac
-
-    dt_last = dt
-    nus_last = nus
-    elapsed_t = 0
-
-    while elapsed_t < T:
-        if elapsed_t + dt > T:
-            dt = T - elapsed_t
-
+    def step(h, ys, t, dt):
+        # takes one step of length dt from time t
+        nonlocal nus, nus_last, Ab_h, Ab_ld, solvers
         if callable(nu):
-            nus = nu(elapsed_t + dt / 2.0)
-
-        # recompute matrices if dt or sizes have changed
-        if dt != dt_last or nus != nus_last or elapsed_t == 0:
+            nus = nu(t + dt / 2.0)
+        if nus != nus_last:
             Dh, Dld = drift(num_pops, nus, frozen=frozen, rho=rho)
-            if num_pops > 1 and m is not None and np.any(np.array(m) != 0):
-                Ab_h = Dh + Mh
-                if rho is not None:
-                    if np.isscalar(rho):
-                        Ab_ld = Dld + Mld + R
-                    else:
-                        Ab_ld = [Dld + Mld + R[i] for i in range(len(rho))]
-            else:
-                Ab_h = Dh
-                if rho is not None:
-                    if np.isscalar(rho):
-                        Ab_ld = Dld + R
-                    else:
-                        Ab_ld = [Dld + R[i] for i in range(len(rho))]
-
-            # heterozygosity solver
+            Ab_h = Dh + Mh if with_migration else Dh
+            Ab_ld = [Dld + Mld + R_i if with_migration else Dld + R_i for R_i in R]
+            solvers = {}
+            nus_last = copy.copy(nus)
+        if dt not in solvers:
+            if len(solvers) == 2:
+                del solvers[next(iter(solvers))]
             Ab1_h = np.eye(Ab_h.shape[0]) + dt / 2.0 * Ab_h
             Ab2_h = np.linalg.inv(np.eye(Ab_h.shape[0]) - dt / 2.0 * Ab_h)
-            # ld solvers
-            if rho is not None:
-                if np.isscalar(rho):
-                    Ab1_ld = identity(Ab_ld.shape[0], format="csc") + dt / 2.0 * Ab_ld
-                    Ab2_ld = factorized(
-                        identity(Ab_ld.shape[0], format="csc") - dt / 2.0 * Ab_ld
-                    )
-                else:
-                    Ab1_ld = [
-                        identity(Ab_ld[i].shape[0], format="csc") + dt / 2.0 * Ab_ld[i]
-                        for i in range(len(rho))
-                    ]
-                    Ab2_ld = [
-                        factorized(
-                            identity(Ab_ld[i].shape[0], format="csc")
-                            - dt / 2.0 * Ab_ld[i]
-                        )
-                        for i in range(len(rho))
-                    ]
+            I_ld = [identity(A.shape[0], format="csc") for A in Ab_ld]
+            Ab1_ld = [I + dt / 2.0 * A for I, A in zip(I_ld, Ab_ld)]
+            Ab2_ld = [factorized(I - dt / 2.0 * A) for I, A in zip(I_ld, Ab_ld)]
+            solvers[dt] = (Ab1_h, Ab2_h, Ab1_ld, Ab2_ld)
+        Ab1_h, Ab2_h, Ab1_ld, Ab2_ld = solvers[dt]
 
-        # forward
-        # ld
-        if rho is not None:
-            if np.isscalar(rho):
-                y = Ab1_ld.dot(y) + dt * Uld.dot(h)
-            else:
-                ys = [Ab1_ld[i].dot(ys[i]) + dt * Uld.dot(h) for i in range(len(ys))]
         # h
-        h = Ab1_h.dot(h) + dt * Uh
+        h_new = Ab2_h.dot(Ab1_h.dot(h) + dt * Uh)
 
-        # backward
-        # ld
+        # ld: with Ab_ld the LD transition matrix, the LD statistics follow
+        # dy/dt = Ab_ld y + Uld h, and the Crank-Nicolson step is
+        # y_new = (I - dt/2 Ab_ld)^-1 [(I + dt/2 Ab_ld) y + dt Uld (h + h_new) / 2]
         if rho is not None:
-            if np.isscalar(rho):
-                y = Ab2_ld(y)
-            else:
-                ys = [Ab2_ld[i](ys[i]) for i in range(len(ys))]
-        # h
-        h = Ab2_h.dot(h)
+            mutation_ld = dt * Uld.dot((h + h_new) / 2)
+            ys = [Ab2_ld[i](Ab1_ld[i].dot(ys[i]) + mutation_ld) for i in range(len(ys))]
+        return h_new, ys
 
-        elapsed_t += dt
-        dt_last = copy.copy(dt)
-        nus_last = copy.copy(nus)
+    Ab_h = Ab_ld = None
+    dt_max = T * dt_fac
+    # with adapt_dt, the steps have length dt_max / 2^k, so that the
+    # Crank-Nicolson matrices for each length are reused
+    k = 0
+    t = 0
+    while t < T:
+        dt = dt_max * 0.5**k
+        if t + dt > T:
+            dt = T - t
+        if not adapt_dt:
+            h, ys = step(h, ys, t, dt)
+        else:
+            # compare one step with two half steps, and retry with a shorter step
+            # if they disagree
+            h_full, ys_full = step(h, ys, t, dt)
+            h_half, ys_half = step(h, ys, t, dt / 2)
+            h_half, ys_half = step(h_half, ys_half, t + dt / 2, dt / 2)
+            # The steps are second order, so the error of the two half steps is
+            # about a third of their difference from the full step. Each of h and
+            # the LD statistics for each rho is compared relative to its own
+            # largest entry, as they differ in scale.
+            err = 0
+            for full, half in zip([h_full] + ys_full, [h_half] + ys_half):
+                scale = np.max(np.abs(half))
+                if scale > 0:
+                    diff = np.abs(half - full)
+                    tol = 3 * (1e-6 * scale + 1e-4 * np.abs(half))
+                    err = max(err, np.max(diff / tol))
+            if err > 1 and k < 10:
+                # the error scales with dt^3, so we shorten the step by enough
+                # powers of two to reduce it below the tolerance
+                k = int(min(10, k + max(1, np.ceil(np.log2(err) / 3))))
+                continue
+            if err > 1:
+                warnings.warn(
+                    "Adaptive time steps reached their minimum length without "
+                    "meeting the error tolerance. Carefully check results. "
+                    "Discontinuities (e.g., a piecewise model) can be handled by "
+                    "splitting the epochs."
+                )
+            h, ys = h_half, ys_half
+            # doubling the step multiplies the error by about 8
+            if 8 * err < 1 and k > 0:
+                k -= 1
+        t += dt
 
     Y[-1] = h
-    if np.isscalar(rho):
-        Y[0] = y
-    else:
-        Y[:-1] = ys
+    Y[:-1] = ys
 
     return Y
 

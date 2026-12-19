@@ -5,6 +5,7 @@ Tests for moments.Demes.LRT.
 import os
 import tempfile
 import unittest
+import unittest.mock
 import warnings
 
 import demes
@@ -170,6 +171,16 @@ class SFSWellSpecified(TempFiles):
             adj = self.adjust(uL=uL)
             self.assertTrue(abs(adj - 1) < 0.2, msg=f"uL {uL}: adj = {adj}")
 
+    def test_time_step_arguments(self):
+        # Records the calls to Demes.SFS made by LRT_adjust: each should receive the
+        # given dt_fac and adapt_dt.
+        with unittest.mock.patch("moments.Demes.SFS", wraps=moments.Demes.SFS) as sfs:
+            self.adjust(dt_fac=0.005, adapt_dt=True)
+        self.assertGreater(sfs.call_count, 0)
+        for call in sfs.call_args_list:
+            self.assertEqual(call.kwargs["dt_fac"], 0.005)
+            self.assertEqual(call.kwargs["adapt_dt"], True)
+
     def test_return_matrices(self):
         # With return_matrices, H, J and the mean score are over all parameters (the
         # four demographic ones and theta), and the nested parameter is m (index 3).
@@ -263,6 +274,48 @@ class LDWellSpecified(TempFiles):
                 "A",
             )
         self.assertTrue(np.isclose(adj, 1, rtol=0.1), msg=f"adj = {adj}")
+
+    def test_time_step_arguments(self):
+        # Records the calls to Demes.LD made by LRT_adjust_LD, with bootstraps that
+        # add noise to the expected statistics (except the normalizing ones): each
+        # call should receive the given dt_fac and adapt_dt.
+        graph = self.graph("g.yaml")
+        rs = [0, 1e-5, 1e-4]
+        y = moments.Demes.Inference.compute_bin_stats(
+            demes.load(graph), ["A", "B"], rs=rs
+        )
+        means = [np.array(m) for m in moments.LD.Inference.sigmaD2(y)]
+        varcovs = [np.diag((0.02 * m) ** 2 + 1e-12) for m in means]
+        names = moments.LD.Util.moment_names(2)
+        norm = [names[0].index("pi2_0_0_0_0"), names[1].index("H_0_0")]
+        rng = np.random.default_rng(1)
+        boots = []
+        for _ in range(4):
+            boot = [m * (1 + 0.02 * rng.standard_normal(len(m))) for m in means]
+            for i, b in enumerate(boot):
+                b[norm[0] if i < len(boot) - 1 else norm[1]] = 1
+            boots.append(boot)
+        with unittest.mock.patch("moments.Demes.LD", wraps=moments.Demes.LD) as ld:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                LRT.LRT_adjust_LD(
+                    graph,
+                    self.options("c.yaml", COMPLEX),
+                    graph,
+                    self.options("n.yaml", NESTED),
+                    means,
+                    varcovs,
+                    boots,
+                    ["A", "B"],
+                    rs,
+                    "A",
+                    dt_fac=0.005,
+                    adapt_dt=True,
+                )
+        self.assertGreater(ld.call_count, 0)
+        for call in ld.call_args_list:
+            self.assertEqual(call.kwargs["dt_fac"], 0.005)
+            self.assertEqual(call.kwargs["adapt_dt"], True)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ def snm(params=None, rho=None, theta=0.001, pop_ids=None):
     return Y
 
 
-def split_mig(params, rho=None, theta=0.001, pop_ids=None):
+def split_mig(params, rho=None, theta=0.001, pop_ids=None, dt_fac=0.02, adapt_dt=False):
     """
     Split into two populations of specifed size, which then have their own
     relative constant sizes and symmetric migration between populations.
@@ -42,11 +42,25 @@ def split_mig(params, rho=None, theta=0.001, pop_ids=None):
     :type theta: float
     :param pop_ids: List of population IDs of length 1.
     :type pop_ids: lits of str, optional
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     """
     nu1, nu2, T, m = params
 
     Y = snm(rho=rho, theta=theta)
-    Y.integrate([nu1, nu2], T, rho=rho, theta=theta, m=[[0, m], [m, 0]])
+    Y.integrate(
+        [nu1, nu2],
+        T,
+        rho=rho,
+        theta=theta,
+        m=[[0, m], [m, 0]],
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     Y.pop_ids = pop_ids
     return Y
 

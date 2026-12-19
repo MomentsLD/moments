@@ -756,37 +756,42 @@ def _compute_dt_1pop(N, m, s, h, timescale_factor=0.15):
     return dt
 
 
-def _next_time_step(full, half, dt, dt_max, rtol=1e-4):
+def _next_time_step(full, half, k, rtol=1e-4):
     """
-    Time-step control for integration with adapt_dt=True. Compares the spectrum
-    after one step of length dt (full) with the spectrum after two steps of length
-    dt / 2 (half), both from the same spectrum, over all entries except the two
-    corners (sites monomorphic in the sample). Returns (accept, dt_next): accept is
-    True if the two agree to within rtol for each entry (entries below 1e-8 times
-    the largest entry are allowed proportionally larger differences), and dt_next
-    is the length to use for the next step, at most dt_max. Steps are not shortened
-    below dt_max / 2^10, and a step of that length is accepted with a warning.
+    Time-step control for integration with adapt_dt=True. Steps have length
+    dt_max / 2^k, where dt_max is the step length used without adapt_dt and k is
+    between 0 and 10. Compares the spectrum after one step of the current length
+    (full) with the spectrum after two steps of half that length (half), both from
+    the same spectrum, over all entries except the two corners (sites monomorphic
+    in the sample). Returns (accept, k_next): accept is True if, for every entry,
+    the estimated error of the half steps is at most rtol times that entry plus
+    1e-8 times the largest entry. A rejected step is retried with a larger k_next.
+    At k = 10 the step is accepted with a warning. After an accepted step, k_next
+    is k - 1 if the error is below an eighth of the tolerance, and k otherwise.
     """
     corners = np.zeros(half.shape, dtype=bool)
     corners[(0,) * half.ndim] = corners[(-1,) * half.ndim] = True
     full, half = full[~corners], half[~corners]
     if not half.any():
-        return True, dt
+        return True, k
     atol = 1e-8 * np.max(np.abs(half))
-    # The steps are second order, so the error of the full step is about a third
-    # of its difference from the two half steps.
+    # The steps are second order, so the error of the two half steps is about a
+    # third of their difference from the full step.
     err = np.max(np.abs(half - full) / (3 * (atol + rtol * np.abs(half))))
-    # as in the population size check, steps are not shortened below dt_max / 2^10
-    dt_min = dt_max * 0.5**10
-    accept = err <= 1 or dt <= dt_min
-    if err > 1 and dt <= dt_min:
+    if err > 1 and k < 10:
+        # the error scales with dt^3, so we shorten the step by enough powers of
+        # two to bring it below the tolerance
+        return False, int(min(10, k + max(1, np.ceil(np.log2(err) / 3))))
+    if err > 1:
         warnings.warn(
             "Adaptive time steps reached their minimum length without meeting the "
             "error tolerance. Carefully check results. Discontinuities (e.g., a "
             "piecewise model) can be handled by splitting the epochs."
         )
-    factor = 2 if err == 0 else min(2, max(0.2, 0.9 * err ** (-1 / 3)))
-    return accept, max(dt_min, min(dt_max, dt * factor))
+    # doubling the step multiplies the error by about 8
+    if 8 * err < 1 and k > 0:
+        return True, k - 1
+    return True, k
 
 
 def compute_dt(N, m=None, s=None, h=None, timescale_factor=0.1):
@@ -1113,8 +1118,8 @@ def integrate_nD(
         # That length is dt, unless the population sizes are given by a function
         # and change by more than half from the previous step, in which case dt is
         # halved (see the check below, which is skipped with adapt_dt).
-        nonlocal N, Nold, Neff, Neff_old, dt_old, mig, mig_old, s_new, h_new, o_new
-        nonlocal s_old, h_old, o_old, slv, Q
+        nonlocal N, Nold, Neff, Neff_old, mig, mig_old, s_new, h_new, o_new
+        nonlocal s_old, h_old, o_old, A, solvers
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -1154,11 +1159,12 @@ def integrate_nD(
         if callable(overdominance):
             o_new = overdominance((t + dt / 2) / 2.0)
 
-        # we recompute the matrix only if any parameter has changed
+        # The matrices are rebuilt when any parameter changes, and solvers holds the
+        # Crank-Nicolson matrices for the two most recent step lengths dt used with
+        # the current parameters (with adapt_dt, a step and its half).
         if (
-            t == 0.0
+            A is None
             or (Neff_old != Neff).any()
-            or dt != dt_old
             or (mig != mig_old).any()
             or (s_new != s_old).any()
             or (h_new != h_old).any()
@@ -1171,31 +1177,30 @@ def integrate_nD(
             S1 = _buildS(vs, dims, s_new, h_new)
             S2 = _buildS2(vs2, dims, s_new, h_new)
             S3 = _buildS3(vs3, dims, o_new, h_new)
+            A = [
+                1.0 / (max(len(n), 2) - 1) * (D[i] + S1[i] + S2[i] + S3[i]) + Mi[i]
+                for i in range(nbp)
+            ]
+            solvers = {}
+        if dt not in solvers:
+            if len(solvers) == 2:
+                del solvers[next(iter(solvers))]
+            identity = [
+                sp.sparse.identity(a.shape[0], dtype="float", format="csc") for a in A
+            ]
             # system inversion for backward scheme (the MMD_AT_PLUS_A ordering
             # factorizes these matrices about twice as fast as the default)
             slv = [
                 linalg.splu(
-                    sp.sparse.identity(S1[i].shape[0], dtype="float", format="csc")
-                    - dt
-                    / 2.0
-                    / split_dt
-                    * (
-                        1.0 / (max(len(n), 2) - 1) * (D[i] + S1[i] + S2[i] + S3[i])
-                        + Mi[i]
-                    ),
+                    identity[i] - dt / 2.0 / split_dt * A[i],
                     permc_spec="MMD_AT_PLUS_A",
                 ).solve
                 for i in range(nbp)
             ]
             # forward step
-            Q = [
-                sp.sparse.identity(S1[i].shape[0], dtype="float", format="csc")
-                + dt
-                / 2.0
-                / split_dt
-                * (1.0 / (max(len(n), 2) - 1) * (D[i] + S1[i] + S2[i] + S3[i]) + Mi[i])
-                for i in range(nbp)
-            ]
+            Q = [identity[i] + dt / 2.0 / split_dt * A[i] for i in range(nbp)]
+            solvers[dt] = (slv, Q)
+        slv, Q = solvers[dt]
 
         # drift, selection and migration
         for i in range(int(split_dt)):
@@ -1206,7 +1211,6 @@ def integrate_nD(
             order = _permute(order)
         Nold = N
         Neff_old = Neff
-        dt_old = dt
         mig_old = mig
         s_old = s_new
         h_old = h_new
@@ -1216,13 +1220,15 @@ def integrate_nD(
     # time loop:
     t = 0.0
     sfs = sfs0
-    dt_old = dt
     Neff_old = Neff
-    slv = Q = None
-    dt_adapt = np.inf
+    A = None
+    solvers = {}
+    # with adapt_dt, steps have length dt_max / 2^k, so that the Crank-Nicolson
+    # matrices for each length are reused while the parameters are constant
+    k = 0
     while t < Tmax:
         dt_max = min(compute_dt(N, mig, s_new, h_new), Tmax * dt_fac)
-        dt = min(dt_max, dt_adapt)
+        dt = dt_max * 0.5**k if adapt_dt else dt_max
         if t + dt > Tmax:
             dt = Tmax - t
         if not adapt_dt:
@@ -1230,16 +1236,16 @@ def integrate_nD(
         else:
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
-            full, dt, order_full = step(sfs.copy(), t, dt, order)
+            full, dt, _ = step(sfs.copy(), t, dt, order)
             # warnings are only issued for the full step
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 half, _, order_half = step(sfs.copy(), t, dt / 2, order)
-                half, _, _ = step(half, t + dt / 2, dt / 2, order_half)
-            accept, dt_adapt = _next_time_step(full, half, dt, dt_max)
+                half, _, order_half = step(half, t + dt / 2, dt / 2, order_half)
+            accept, k = _next_time_step(full, half, k)
             if not accept:
                 continue
-            sfs, order = full, order_full
+            sfs, order = half, order_half
         t += dt
 
     if finite_genome == False:

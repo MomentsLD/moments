@@ -542,9 +542,9 @@ def integrate_nomig(
         # are given by a function and change by more than half from the previous
         # step, in which case dt is halved (see the check below, which is skipped
         # with adapt_dt).
-        nonlocal N, Nold, Neff, Neff_old, dt_old, s_new, h_new, o_new
+        nonlocal N, Nold, Neff, Neff_old, s_new, h_new, o_new
         nonlocal s_old, h_old, o_old
-        nonlocal slv, Q
+        nonlocal M, solvers
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
             if np.any(N <= 0):
@@ -581,11 +581,12 @@ def integrate_nomig(
         if callable(overdominance):
             o_new = overdominance((t + dt / 2) / 2.0)
 
-        # we recompute the matrix only if any parameter has changed
+        # The matrices are rebuilt when any parameter changes, and solvers holds the
+        # Crank-Nicolson matrices for the two most recent step lengths dt used with
+        # the current parameters (with adapt_dt, a step and its half).
         if (
-            t == 0.0
+            M is None
             or (Neff_old != Neff).any()
-            or dt != dt_old
             or (s_new != s_old).any()
             or (h_new != h_old).any()
             or (o_new != o_old).any()
@@ -606,6 +607,10 @@ def integrate_nomig(
                     )
                 else:
                     M.append(D[i])
+            solvers = {}
+        if dt not in solvers:
+            if len(solvers) == 2:
+                del solvers[next(iter(solvers))]
             # system inversion for backward scheme
             slv = [
                 linalg.factorized(
@@ -619,6 +624,8 @@ def integrate_nomig(
                 + dt / 2.0 * M[i]
                 for i in range(len(n))
             ]
+            solvers[dt] = (slv, Q)
+        slv, Q = solvers[dt]
 
         # drift and selection (depends on the dimension)
         if len(n) == 1:
@@ -633,7 +640,6 @@ def integrate_nomig(
             sfs = _update_step2(sfs, slv)
         Nold = N
         Neff_old = Neff
-        dt_old = dt
         s_old = s_new
         h_old = h_new
         o_old = o_new
@@ -642,13 +648,15 @@ def integrate_nomig(
     # time loop:
     t = 0.0
     sfs = sfs0
-    dt_old = dt
     Neff_old = Neff
-    slv = Q = None
-    dt_adapt = np.inf
+    M = None
+    solvers = {}
+    # with adapt_dt, steps have length dt_max / 2^k, so that the Crank-Nicolson
+    # matrices for each length are reused while the parameters are constant
+    k = 0
     while t < Tmax:
         dt_max = min(Integration.compute_dt(N, s=s_new, h=h_new), Tmax * dt_fac)
-        dt = min(dt_max, dt_adapt)
+        dt = dt_max * 0.5**k if adapt_dt else dt_max
         if t + dt > Tmax:
             dt = Tmax - t
         if not adapt_dt:
@@ -662,10 +670,10 @@ def integrate_nomig(
                 warnings.simplefilter("ignore")
                 half, _ = step(sfs, t, dt / 2)
                 half, _ = step(half, t + dt / 2, dt / 2)
-            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
+            accept, k = Integration._next_time_step(full, half, k)
             if not accept:
                 continue
-            sfs = full
+            sfs = half
         t += dt
 
     if finite_genome == False:
@@ -771,7 +779,7 @@ def integrate_neutral(
         # are given by a function and change by more than half from the previous
         # step, in which case dt is halved (see the check below, which is skipped
         # with adapt_dt).
-        nonlocal N, Nold, Neff, Neff_old, dt_old, A, Di, C, Q
+        nonlocal N, Nold, Neff, Neff_old, solvers
         # we update the value of N if a function was provided as argument
         if callable(Npop):
             N = np.array(Npop((t + dt) / 2.0))
@@ -802,8 +810,14 @@ def integrate_neutral(
 
                 n_iter += 1
 
-        # we recompute the matrices only if the effective sizes or the step changed
-        if t == 0.0 or (Neff_old != Neff).any() or dt != dt_old:
+        # solvers holds the factorized matrices for the two most recent step lengths
+        # dt used with the current effective sizes (with adapt_dt, a step and its
+        # half)
+        if (Neff_old != Neff).any():
+            solvers = {}
+        if dt not in solvers:
+            if len(solvers) == 2:
+                del solvers[next(iter(solvers))]
             A = [-0.5 * dt / 4 / Neff[i] * diags[i][0] for i in range(len(n))]
             Di = [
                 np.ones(dims[i]) - 0.5 * dt / 4 / Neff[i] * diags[i][1]
@@ -827,6 +841,10 @@ def integrate_neutral(
                 ]
                 if finite_genome:
                     Q = [Q[i] + 0.5 * dt * vb[i] for i in range(len(n))]
+            else:
+                Q = None
+            solvers[dt] = (A, Di, C, Q)
+        A, Di, C, Q = solvers[dt]
 
         # drift (depends on the dimension)
         if len(n) == 1:
@@ -843,19 +861,19 @@ def integrate_neutral(
             sfs = _update_step2_neutral(sfs, A, Di, C)
         Nold = N
         Neff_old = Neff
-        dt_old = dt
         return sfs, dt
 
     # time loop:
     t = 0.0
     sfs = sfs0
-    dt_old = dt
     Neff_old = Neff
-    A = Di = C = Q = None
-    dt_adapt = np.inf
+    solvers = {}
+    # with adapt_dt, steps have length dt_max / 2^k, so that the factorized
+    # matrices for each length are reused while the population sizes are constant
+    k = 0
     while t < Tmax:
         dt_max = min(Integration.compute_dt(N), Tmax * dt_fac)
-        dt = min(dt_max, dt_adapt)
+        dt = dt_max * 0.5**k if adapt_dt else dt_max
         if t + dt > Tmax:
             dt = Tmax - t
         if not adapt_dt:
@@ -869,10 +887,10 @@ def integrate_neutral(
                 warnings.simplefilter("ignore")
                 half, _ = step(sfs, t, dt / 2)
                 half, _ = step(half, t + dt / 2, dt / 2)
-            accept, dt_adapt = Integration._next_time_step(full, half, dt, dt_max)
+            accept, k = Integration._next_time_step(full, half, k)
             if not accept:
                 continue
-            sfs = full
+            sfs = half
         t += dt
 
     if finite_genome == False:

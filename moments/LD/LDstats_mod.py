@@ -962,6 +962,7 @@ def %(method)s(self, other):
         selfing=None,
         selfing_rate=None,
         frozen=None,
+        adapt_dt=False,
     ):
         """
         Integrates the LD statistics forward in time. When integrating LD statistics
@@ -978,8 +979,7 @@ def %(method)s(self, other):
         :param dt: Integration timestep. This is deprecated! Use `dt_fac` instead.
         :type dt: float
         :param dt_fac: The integration time step factor, so that dt is determined by
-            `tf * dt_fac`. Note: Should also build in adaptive time-stepping... this
-            is to come.
+            `tf * dt_fac`. With ``adapt_dt``, this is the longest time step.
         :type dt_fac: float
         :param rho: Can be a single recombination rate or list of recombination rates
             (in which case we are integrating a list of LD stats for each rate)
@@ -998,6 +998,17 @@ def %(method)s(self, other):
         :param frozen: A list of True and False same length as nu. True implies that a
             lineage is frozen (as in ancient samples). False integrates as normal.
         :type frozen: list of bools
+        :param adapt_dt: If True, we use an adaptive time-step scheme. In each
+            time step we compare the result with that of two steps of half the
+            length. We shorten and retry if, for any statistic, the estimated error
+            (a third of the difference between the two results) is larger than
+            1e-4 times that statistic plus 1e-6 times the largest statistic of the
+            same recombination rate (or the largest heterozygosity statistic).
+            Steps then lengthen again if error remains small, up to the step set
+            by ``dt_fac``. Adaptive time-steps require additional computations and
+            will result in slower integration. Defaults to False, where the time
+            steps are set only by ``dt_fac``.
+        :type adapt_dt: bool, optional
         """
         num_pops = self.num_pops
 
@@ -1070,6 +1081,7 @@ def %(method)s(self, other):
             num_pops=num_pops,
             selfing=selfing,
             frozen=frozen,
+            adapt_dt=adapt_dt,
         )
 
 

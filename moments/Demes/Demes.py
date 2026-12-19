@@ -396,7 +396,17 @@ def SFS(
     return fs
 
 
-def LD(g, sampled_demes, sample_times=None, rho=None, theta=None, r=None, u=None):
+def LD(
+    g,
+    sampled_demes,
+    sample_times=None,
+    rho=None,
+    theta=None,
+    r=None,
+    u=None,
+    dt_fac=0.02,
+    adapt_dt=False,
+):
     """
     Compute LD statistics from a ``demes``-specified demographic model.
     ``demes`` is a package for specifying demographic models in a
@@ -437,6 +447,12 @@ def LD(g, sampled_demes, sample_times=None, rho=None, theta=None, r=None, u=None
         size ``Ne`` is determined from the demograhic model, after which
         ``theta`` is set to ``4*Ne*u``.
     :type u: scalar
+    :param dt_fac: The timestep factor used when integrating each epoch, default
+        0.02 (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     :return: A ``moments.LD`` LD statistics object, with number of populations equal
         to the length of ``sampled_demes``.
     :rtype: :class:`moments.LD.LDstats`
@@ -537,6 +553,8 @@ def LD(g, sampled_demes, sample_times=None, rho=None, theta=None, r=None, u=None
         root_selfing_rate,
         rho,
         theta,
+        dt_fac,
+        adapt_dt,
     )
 
     y = _reorder_LD(y, sampled_pops)
@@ -594,6 +612,8 @@ def LDdecay(g, sampled_demes, rho=None, r=None, method="simpson", **kwargs):
         size ``Ne`` is determined from the demograhic model, after which
         ``theta`` is set to ``4*Ne*u``.
     :type u: scalar
+    :param dt_fac: See :func:`moments.Demes.LD`.
+    :param adapt_dt: See :func:`moments.Demes.LD`.
     :return: A ``moments.LD`` LD statistics object, with number of populations equal
         to the length of ``sampled_demes``.
     :rtype: :class:`moments.LD.LDstats`
@@ -1579,6 +1599,8 @@ def _compute_LD(
     root_selfing_rate,
     rho,
     theta,
+    dt_fac,
+    adapt_dt,
 ):
     integration_intervals = sorted(list(demes_present.keys()))[::-1]
 
@@ -1613,7 +1635,15 @@ def _compute_LD(
             if M is None:
                 M = np.zeros((len(frozen), len(frozen)))
             y.integrate(
-                nu, T, m=M, frozen=frozen, theta=theta, rho=rho, selfing=selfing
+                nu,
+                T,
+                m=M,
+                frozen=frozen,
+                theta=theta,
+                rho=rho,
+                selfing=selfing,
+                dt_fac=dt_fac,
+                adapt_dt=adapt_dt,
             )
 
         events = demo_events[interval[1]]

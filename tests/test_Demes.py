@@ -929,6 +929,26 @@ class TestMomentsSFS(unittest.TestCase):
         self.assertGreater(rel_error(fs), 1e-2)
         self.assertLess(rel_error(fs_adapt), 1e-3)
 
+    def test_LD_adapt_dt(self):
+        # A sudden reduction from 10000 to 100 for 1000 generations: the LD
+        # statistics from Demes.LD with adapt_dt are closer to a small-step
+        # reference, integrated directly, than those with the default time steps.
+        b = demes.Builder(time_units="generations")
+        b.add_deme(
+            "A", epochs=[dict(start_size=10000, end_time=1000), dict(start_size=100)]
+        )
+        g = b.resolve()
+        rho = [0, 10, 1000]
+        ref = moments.LD.Demographics1D.snm(rho=rho, theta=0.001)
+        ref.integrate([0.01], 0.05, rho=rho, theta=0.001, dt_fac=1e-4)
+        y = Demes.LD(g, ["A"], rho=rho, theta=0.001)
+        y_adapt = Demes.LD(g, ["A"], rho=rho, theta=0.001, adapt_dt=True)
+        rel_error = lambda x: max(
+            np.max(np.abs(a - b)) / np.abs(b).max() for a, b in zip(x[:-1], ref[:-1])
+        )
+        self.assertGreater(rel_error(y), 5e-3)
+        self.assertLess(rel_error(y_adapt), 2e-3)
+
 
 class TestConcurrentEvents(unittest.TestCase):
     def setUp(self):
