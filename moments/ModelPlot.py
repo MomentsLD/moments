@@ -1,4 +1,7 @@
 """
+Deprecated: ModelPlot will be removed in version 1.8.0. We recommend plotting
+demographic models with demesdraw (https://github.com/grahamgower/demesdraw).
+
 This module provides functionality to gather and store information about a
 demographic model (as defined by a demographic model function), and to use this
 information to generate a visual representation of the model.
@@ -41,6 +44,8 @@ def _check_mpl_imported():
         )
 
 
+import warnings
+
 import numpy as np
 
 
@@ -65,6 +70,13 @@ def generate_model(model_func, params, ns, precision=100):
 
     Returns a _ModelInfo object storing the information.
     """
+    warnings.warn(
+        "moments.ModelPlot is deprecated and will be removed in version 1.8.0. We "
+        "recommend plotting demographic models with demesdraw "
+        "(https://github.com/grahamgower/demesdraw).",
+        category=DeprecationWarning,
+        stacklevel=2,
+    )
     _check_mpl_imported()
     # Initialize model and collect necessary information from model function
     model = _ModelInfo(precision)

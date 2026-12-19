@@ -81,3 +81,12 @@ class Plot2DSFSTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelPlotDeprecation(unittest.TestCase):
+    def test_generate_model_warns(self):
+        # ModelPlot is deprecated (to be removed in 1.8.0), so generate_model warns.
+        with self.assertWarns(DeprecationWarning):
+            moments.ModelPlot.generate_model(
+                moments.Demographics2D.split_mig, (1, 2, 0.1, 1), [4, 4]
+            )
