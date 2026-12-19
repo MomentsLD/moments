@@ -64,18 +64,19 @@ def split_ld(y, pop_to_split, num_pops):
     mom_list_to = Util.ld_names(num_pops + 1)
     if len(y) != len(mom_list_from):
         raise ValueError("length of input data and number of populations do not match")
-    y_new = np.ones(len(mom_list_to))
-    for ii, mom_to in enumerate(mom_list_to):
-        if mom_to in mom_list_from:
-            y_new[ii] = y[mom_list_from.index(mom_to)]
+    lookup = {mom: ii for ii, mom in enumerate(mom_list_from)}
+    idx = []
+    for mom_to in mom_list_to:
+        if mom_to in lookup:
+            idx.append(lookup[mom_to])
         else:
             mom_to_split = mom_to.split("_")
             for jj in range(1, len(mom_to_split)):
                 if int(mom_to_split[jj]) == num_pops:
                     mom_to_split[jj] = str(pop_to_split)
             mom_from = "_".join(mom_to_split)
-            y_new[ii] = y[mom_list_from.index(Util.map_moment(mom_from))]
-    return y_new
+            idx.append(lookup[Util.map_moment(mom_from)])
+    return np.asarray(y, dtype=float)[idx]
 
 
 def admix_h(h, num_pops, pop1, pop2, f):
