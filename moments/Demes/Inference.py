@@ -514,6 +514,8 @@ def _object_func(
     fit_ancestral_misid=False,
     output_stream=sys.stdout,
     run_state=None,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     # check bounds
     if lower_bound is not None and np.any(params < lower_bound):
@@ -544,7 +546,13 @@ def _object_func(
     input_sampled_demes, sample_times = _get_sampled_demes_and_times(sampled_demes, g)
 
     model = moments.Demes.SFS(
-        g, input_sampled_demes, sample_sizes, sample_times=sample_times, u=uL
+        g,
+        input_sampled_demes,
+        sample_sizes,
+        sample_times=sample_times,
+        u=uL,
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
     )
     if fit_ancestral_misid:
         model = moments.Misc.flip_ancestral_misid(model, params[-1])
@@ -586,6 +594,8 @@ def optimize(
     output_stream=sys.stdout,
     output=None,
     overwrite=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Optimize demography given a deme graph of initial and fixed parameters and
@@ -633,6 +643,10 @@ def optimize(
     :param output: If given, the filename for the output best-fit model YAML.
     :param overwrite: If True, overwrites any existing file with the same output
         name.
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.SFS`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.SFS`). Defaults to False.
     :return: List of parameter names, optimal parameters, and LL
     """
     # constraints. Other arguments should be kw args in the function.
@@ -703,6 +717,8 @@ def optimize(
         fit_ancestral_misid,
         output_stream,
         {},  # run_state
+        dt_fac,
+        adapt_dt,
     )
 
     # count function evaluations from 1 in each run (for the verbose output)
@@ -837,6 +853,8 @@ def uncerts(
     output_stream=sys.stdout,
     output=None,
     overwrite=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Compute uncertainties for fitted parameters, using the output YAML from
@@ -895,6 +913,12 @@ def uncerts(
     :type output: str
     :param overwrite: If True, overwrite the output table of uncertainties.
     :type overwrite: bool
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.SFS`).
+    :type dt_fac: float
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.SFS`). Defaults to False.
+    :type adapt_dt: bool
     """
     func_calls = 0
 
@@ -945,6 +969,8 @@ def uncerts(
             sampled_demes=input_sampled_demes,
             sample_sizes=sample_sizes,
             sample_times=sample_times,
+            dt_fac=dt_fac,
+            adapt_dt=adapt_dt,
         )
         uL = moments.Inference.optimal_sfs_scaling(model, data)
         p0 = list(p0) + [uL]
@@ -986,7 +1012,13 @@ def uncerts(
         )
 
         model = moments.Demes.SFS(
-            g, input_sampled_demes, sample_sizes, sample_times=sample_times, u=uL
+            g,
+            input_sampled_demes,
+            sample_sizes,
+            sample_times=sample_times,
+            u=uL,
+            dt_fac=dt_fac,
+            adapt_dt=adapt_dt,
         )
 
         if fit_ancestral_misid:
@@ -1045,7 +1077,9 @@ def uncerts(
 ###############################################################
 
 
-def compute_bin_stats(g, sampled_demes, sample_times=None, rs=None):
+def compute_bin_stats(
+    g, sampled_demes, sample_times=None, rs=None, dt_fac=0.02, adapt_dt=False
+):
     """
     Given a list of per-base recombination rates defining recombination bin
     edges, computes expected LD statistics within each bin.
@@ -1056,6 +1090,10 @@ def compute_bin_stats(g, sampled_demes, sample_times=None, rs=None):
     :param rs: The list of bin edges, as an array of increasing values. Bins
         are defined using adjacent values, so that if ``rs`` has length n,
         there are n-1 bins.
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.LD`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.LD`). Defaults to False.
     :return: An LDstats object.
     """
     # check for valid recombination rates
@@ -1067,9 +1105,23 @@ def compute_bin_stats(g, sampled_demes, sample_times=None, rs=None):
         if rs[i + 1] <= rs[i]:
             raise ValueError("rs must be a list of increasing values")
     # rhos are computed internally in Demes.LD() using rs and the root deme initial Ne
-    y_edges = moments.Demes.LD(g, sampled_demes, sample_times=sample_times, r=rs)
+    y_edges = moments.Demes.LD(
+        g,
+        sampled_demes,
+        sample_times=sample_times,
+        r=rs,
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     r_mids = [(r_l + r_r) / 2 for r_l, r_r in zip(rs[:-1], rs[1:])]
-    y_mids = moments.Demes.LD(g, sampled_demes, sample_times=sample_times, r=r_mids)
+    y_mids = moments.Demes.LD(
+        g,
+        sampled_demes,
+        sample_times=sample_times,
+        r=r_mids,
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     # simpson's integration
     y = [
         1 / 6 * (y_edges[i] + y_edges[i + 1] + 4 * y_mids[i])
@@ -1080,7 +1132,9 @@ def compute_bin_stats(g, sampled_demes, sample_times=None, rs=None):
     return model
 
 
-def _expected_ld(g, pop_ids, rs, normalization, statistics=None):
+def _expected_ld(
+    g, pop_ids, rs, normalization, statistics=None, dt_fac=0.02, adapt_dt=False
+):
     """
     The expected LD statistics for a graph, as the data are processed: averaged over
     recombination bins (edges ``rs``), normalized by the population
@@ -1089,7 +1143,14 @@ def _expected_ld(g, pop_ids, rs, normalization, statistics=None):
     ``_get_sampled_demes_and_times``).
     """
     sampled_demes, sample_times = _get_sampled_demes_and_times(pop_ids, g)
-    model = compute_bin_stats(g, sampled_demes, sample_times=sample_times, rs=rs)
+    model = compute_bin_stats(
+        g,
+        sampled_demes,
+        sample_times=sample_times,
+        rs=rs,
+        dt_fac=dt_fac,
+        adapt_dt=adapt_dt,
+    )
     norm_idx = pop_ids.index(normalization)
     model = moments.LD.Inference.sigmaD2(model, normalization=norm_idx)
     if statistics is None:
@@ -1115,6 +1176,8 @@ def _object_func_LD(
     verbose=0,
     output_stream=sys.stdout,
     run_state=None,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     # check bounds
     if lower_bound is not None and np.any(params < lower_bound):
@@ -1136,7 +1199,7 @@ def _object_func_LD(
         _warn_invalid_graph(run_state if run_state is not None else {}, err)
         return -_out_of_bounds_val
 
-    model = _expected_ld(g, pop_ids, rs, normalization, statistics)
+    model = _expected_ld(g, pop_ids, rs, normalization, statistics, dt_fac, adapt_dt)
     LL = moments.LD.Inference.ll_over_bins(means, model, varcovs)
 
     # treat a failed likelihood evaluation like an out-of-bounds parameter, so the
@@ -1177,6 +1240,8 @@ def optimize_LD(
     output_stream=sys.stdout,
     output=None,
     overwrite=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Optimize demography given a deme graph of initial and fixed parameters and
@@ -1229,6 +1294,10 @@ def optimize_LD(
     :param output: If given, the filename for the output best-fit model YAML.
     :param overwrite: If True, overwrites any existing file with the same output
         name.
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.LD`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.LD`). Defaults to False.
     :return: List of parameter names, optimized parameter values, and LL
     """
     builder = _get_demes_dict(deme_graph)
@@ -1301,6 +1370,8 @@ def optimize_LD(
         verbose,
         output_stream,
         {},  # run_state
+        dt_fac,
+        adapt_dt,
     )
 
     # count function evaluations from 1 in each run (for the verbose output)
@@ -1429,6 +1500,8 @@ def uncerts_LD(
     output_stream=sys.stdout,
     output=None,
     overwrite=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Compute uncertainties for fitted parameters, using the output YAML from
@@ -1471,6 +1544,10 @@ def uncerts_LD(
     :param output_stream: Where to print progress. Defaults to standard output.
     :param output: If given, write the uncertainties to this file as a table.
     :param overwrite: If True, overwrite ``output`` if it already exists.
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.LD`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.LD`). Defaults to False.
     :return: The standard errors of the fitted parameters.
     """
     func_calls = 0
@@ -1526,7 +1603,9 @@ def uncerts_LD(
 
         # update the builder dict, then compute LD
         builder, g = _build_graph_for_uncerts(builder, options, params)
-        model = _expected_ld(g, pop_ids, rs, normalization, statistics)
+        model = _expected_ld(
+            g, pop_ids, rs, normalization, statistics, dt_fac, adapt_dt
+        )
 
         if (verbose > 0) and (func_calls % verbose == 0):
             if func_calls == 1:

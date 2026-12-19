@@ -380,6 +380,36 @@ class IntegrationTimeSteps(unittest.TestCase):
         for a, b in zip(y, ref):
             self.assertLess(np.max(np.abs(a - b)) / np.abs(b).max(), 1e-4)
 
+    def test_model_functions_pass_time_step_arguments(self):
+        # Calls each built-in LD demographic model with dt_fac and adapt_dt,
+        # recording the calls to LDstats.integrate: every call should receive both
+        # values.
+        D1, D2, D3 = (
+            moments.LD.Demographics1D,
+            moments.LD.Demographics2D,
+            moments.LD.Demographics3D,
+        )
+        models = [
+            (D1.two_epoch, (2, 0.1)),
+            (D1.three_epoch, (0.5, 2, 0.1, 0.05)),
+            (D1.growth, (2, 0.1)),
+            (D1.bottlegrowth, (0.5, 2, 0.1)),
+            (D2.split_mig, (1, 2, 0.1, 1)),
+            (D3.out_of_Africa, (2, 0.1, 0.5, 0.1, 0.5, 2, 0.5, 2, 0.05, 1, 1, 1, 1)),
+        ]
+        for model, params in models:
+            with mock.patch.object(
+                moments.LD.LDstats,
+                "integrate",
+                autospec=True,
+                side_effect=moments.LD.LDstats.integrate,
+            ) as integrate:
+                model(params, rho=[0, 1], dt_fac=0.005, adapt_dt=True)
+            self.assertGreater(integrate.call_count, 0, msg=model.__name__)
+            for call in integrate.call_args_list:
+                self.assertEqual(call.kwargs["dt_fac"], 0.005, msg=model.__name__)
+                self.assertEqual(call.kwargs["adapt_dt"], True, msg=model.__name__)
+
 
 class TestDemographics1D(unittest.TestCase):
     def setUp(self):

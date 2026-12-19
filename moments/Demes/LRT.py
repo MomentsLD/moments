@@ -218,6 +218,8 @@ def LRT_adjust(
     fit_ancestral_misid=False,
     misid_fit=None,
     return_matrices=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Adjustment factor for the likelihood ratio test of a nested Demes model against a
@@ -243,6 +245,10 @@ def LRT_adjust(
         parameters (transformed: shared parameters as log ratios or differences,
         then misidentification and theta), and the positions of the nested
         parameters in them.
+    :param dt_fac: The time step factor used when integrating each epoch, default
+        0.02 (see :func:`moments.Demes.SFS`).
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :func:`moments.Demes.SFS`). Defaults to False.
     :return: The adjustment factor, or ``(adj, H, J, cU, nested_indices)``.
     """
     if fit_ancestral_misid and misid_fit is None:
@@ -262,7 +268,15 @@ def LRT_adjust(
                 builder, options, params[:k]
             )
             sampled, times = Inference._get_sampled_demes_and_times(data.pop_ids, g)
-            fs = moments.Demes.SFS(g, sampled, ns, sample_times=times, u=1)
+            fs = moments.Demes.SFS(
+                g,
+                sampled,
+                ns,
+                sample_times=times,
+                u=1,
+                dt_fac=dt_fac,
+                adapt_dt=adapt_dt,
+            )
             if fit_ancestral_misid:
                 fs = moments.Misc.flip_ancestral_misid(fs, params[k])
             cache[key] = fs
@@ -316,6 +330,8 @@ def LRT_adjust_LD(
     statistics=None,
     eps=0.01,
     return_matrices=False,
+    dt_fac=0.02,
+    adapt_dt=False,
 ):
     """
     Adjustment factor for the likelihood ratio test of a nested Demes model against a
@@ -347,7 +363,7 @@ def LRT_adjust_LD(
             nonlocal builder
             builder, g = Inference._build_graph_for_uncerts(builder, options, params)
             cache[key] = Inference._expected_ld(
-                g, pop_ids, rs, normalization, statistics
+                g, pop_ids, rs, normalization, statistics, dt_fac, adapt_dt
             )
         return moments.LD.Inference.ll_over_bins(m, cache[key], varcovs)
 

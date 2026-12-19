@@ -23,7 +23,9 @@ def snm(params=None, order=2, rho=None, theta=0.001, pop_ids=None):
     return Y
 
 
-def two_epoch(params, order=2, rho=None, theta=0.001, pop_ids=None):
+def two_epoch(
+    params, order=2, rho=None, theta=0.001, pop_ids=None, dt_fac=0.02, adapt_dt=False
+):
     """
     Two epoch model with a single size change and constant sized epochs.
 
@@ -39,15 +41,23 @@ def two_epoch(params, order=2, rho=None, theta=0.001, pop_ids=None):
     :type theta: float
     :param pop_ids: List of population IDs of length 1.
     :type pop_ids: lits of str, optional
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     """
     nu, T = params
     Y = Numerics.steady_state([1], rho=rho, theta=theta)
     Y = LDstats(Y, num_pops=1, pop_ids=pop_ids)
-    Y.integrate([nu], T, rho=rho, theta=theta)
+    Y.integrate([nu], T, rho=rho, theta=theta, dt_fac=dt_fac, adapt_dt=adapt_dt)
     return Y
 
 
-def three_epoch(params, order=2, rho=None, theta=0.001, pop_ids=None):
+def three_epoch(
+    params, order=2, rho=None, theta=0.001, pop_ids=None, dt_fac=0.02, adapt_dt=False
+):
     """
     Three epoch model with constant sized epochs.
 
@@ -63,16 +73,24 @@ def three_epoch(params, order=2, rho=None, theta=0.001, pop_ids=None):
     :type theta: float
     :param pop_ids: List of population IDs of length 1.
     :type pop_ids: lits of str, optional
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     """
     nu1, nu2, T1, T2 = params
     Y = Numerics.steady_state([1], rho=rho, theta=theta)
     Y = LDstats(Y, num_pops=1, pop_ids=pop_ids)
-    Y.integrate([nu1], T1, rho=rho, theta=theta)
-    Y.integrate([nu2], T2, rho=rho, theta=theta)
+    Y.integrate([nu1], T1, rho=rho, theta=theta, dt_fac=dt_fac, adapt_dt=adapt_dt)
+    Y.integrate([nu2], T2, rho=rho, theta=theta, dt_fac=dt_fac, adapt_dt=adapt_dt)
     return Y
 
 
-def growth(params, order=2, rho=None, theta=0.001, pop_ids=None):
+def growth(
+    params, order=2, rho=None, theta=0.001, pop_ids=None, dt_fac=0.02, adapt_dt=False
+):
     """
     Exponential growth (or decay) model.
 
@@ -88,16 +106,24 @@ def growth(params, order=2, rho=None, theta=0.001, pop_ids=None):
     :type theta: float
     :param pop_ids: List of population IDs of length 1.
     :type pop_ids: lits of str, optional
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     """
     nuF, T = params
     Y = Numerics.steady_state([1], rho=rho, theta=theta)
     Y = LDstats(Y, num_pops=1, pop_ids=pop_ids)
     nu_func = lambda t: [np.exp(np.log(nuF) * t / T)]
-    Y.integrate(nu_func, T, rho=rho, theta=theta)
+    Y.integrate(nu_func, T, rho=rho, theta=theta, dt_fac=dt_fac, adapt_dt=adapt_dt)
     return Y
 
 
-def bottlegrowth(params, order=2, rho=None, theta=0.001, pop_ids=None):
+def bottlegrowth(
+    params, order=2, rho=None, theta=0.001, pop_ids=None, dt_fac=0.02, adapt_dt=False
+):
     """
     Exponential growth (or decay) model after size change.
 
@@ -113,10 +139,16 @@ def bottlegrowth(params, order=2, rho=None, theta=0.001, pop_ids=None):
     :type theta: float
     :param pop_ids: List of population IDs of length 1.
     :type pop_ids: lits of str, optional
+    :param dt_fac: The time step factor used when integrating, default 0.02
+        (see :meth:`moments.LD.LDstats.integrate`).
+    :type dt_fac: float, optional
+    :param adapt_dt: If True, we use an adaptive time-step scheme (see
+        :meth:`moments.LD.LDstats.integrate`). Defaults to False.
+    :type adapt_dt: bool, optional
     """
     nuB, nuF, T = params
     Y = Numerics.steady_state([1], rho=rho, theta=theta)
     Y = LDstats(Y, num_pops=1, pop_ids=pop_ids)
     nu_func = lambda t: [nuB * np.exp(np.log(nuF / nuB) * t / T)]
-    Y.integrate(nu_func, T, rho=rho, theta=theta)
+    Y.integrate(nu_func, T, rho=rho, theta=theta, dt_fac=dt_fac, adapt_dt=adapt_dt)
     return Y

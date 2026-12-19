@@ -845,6 +845,9 @@ class Spectrum(np.ma.masked_array):
             if model is not None:
                 model.evolve(tf, Npop, m)
 
+        if tf == 0:
+            return
+
         if gamma is None:
             gamma = 0
         if h is None:
