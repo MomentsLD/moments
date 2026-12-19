@@ -281,25 +281,22 @@ def integrate(
                         for i in range(len(rho))
                     ]
 
-        # forward
-        # ld
-        if rho is not None:
-            if np.isscalar(rho):
-                y = Ab1_ld.dot(y) + dt * Uld.dot(h)
-            else:
-                ys = [Ab1_ld[i].dot(ys[i]) + dt * Uld.dot(h) for i in range(len(ys))]
         # h
-        h = Ab1_h.dot(h) + dt * Uh
+        h_new = Ab2_h.dot(Ab1_h.dot(h) + dt * Uh)
 
-        # backward
-        # ld
+        # ld: with Ab_ld the LD transition matrix, the LD statistics follow
+        # dy/dt = Ab_ld y + Uld h, and the Crank-Nicolson step is
+        # y_new = (I - dt/2 Ab_ld)^-1 [(I + dt/2 Ab_ld) y + dt Uld (h + h_new) / 2]
         if rho is not None:
+            mutation_ld = dt * Uld.dot((h + h_new) / 2)
             if np.isscalar(rho):
-                y = Ab2_ld(y)
+                y = Ab2_ld(Ab1_ld.dot(y) + mutation_ld)
             else:
-                ys = [Ab2_ld[i](ys[i]) for i in range(len(ys))]
-        # h
-        h = Ab2_h.dot(h)
+                ys = [
+                    Ab2_ld[i](Ab1_ld[i].dot(ys[i]) + mutation_ld)
+                    for i in range(len(ys))
+                ]
+        h = h_new
 
         elapsed_t += dt
         dt_last = copy.copy(dt)

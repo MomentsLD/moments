@@ -322,6 +322,27 @@ class PulseLD(unittest.TestCase):
         self.assertTrue(np.all(y1[0] == y2[0]))
 
 
+class IntegrationTimeSteps(unittest.TestCase):
+    def test_second_order_in_time(self):
+        # Integrates a split with different sizes using dt_fac 0.04 and 0.02, and
+        # compares the LD statistics to a small-step reference, relative to the
+        # largest statistic for each rho. For a second-order scheme, halving the time
+        # step reduces the error about four-fold.
+        rho = [0, 1, 10, 100]
+        y0 = moments.LD.Demographics1D.snm(rho=rho).split(0)
+
+        def integrate(dt_fac):
+            y = copy.deepcopy(y0)
+            y.integrate([2, 0.1], 0.5, rho=rho, dt_fac=dt_fac)
+            return np.array(y[:-1])
+
+        ref = integrate(0.0005)
+        scale = np.abs(ref).max(axis=1, keepdims=True)
+        err1 = np.max(np.abs(integrate(0.04) - ref) / scale)
+        err2 = np.max(np.abs(integrate(0.02) - ref) / scale)
+        self.assertGreater(err1 / err2, 3)
+
+
 class TestDemographics1D(unittest.TestCase):
     def setUp(self):
         self.startTime = time.time()
