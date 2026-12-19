@@ -12,6 +12,11 @@ import warnings
 from . import Numerics, Util
 import moments.Demes.Demes
 
+# Indexes used by split, swap_pops and marginalize to rearrange the statistics,
+# which depend only on the number of populations and the populations involved,
+# so we compute each once per session.
+_index_cache = {}
+
 
 class LDstats(list):
     """
@@ -372,8 +377,13 @@ class LDstats(list):
         if len(ys) > 0:
             if any(len(y) != len(ys[0]) for y in ys):
                 raise ValueError("LD statistics for each rho must have the same length")
-            idx = Numerics.split_ld(np.arange(len(ys[0])), pop_to_split, self.num_pops)
-            idx = idx.astype(int)
+            key = ("split", self.num_pops, pop_to_split, len(ys[0]))
+            if key not in _index_cache:
+                idx = Numerics.split_ld(
+                    np.arange(len(ys[0])), pop_to_split, self.num_pops
+                )
+                _index_cache[key] = idx.astype(int)
+            idx = _index_cache[key]
             ys_new = [np.asarray(y, dtype=float)[idx] for y in ys]
 
         if self.pop_ids is not None and new_ids is not None:
@@ -410,19 +420,24 @@ class LDstats(list):
 
         # for the LD and heterozygosity statistics, the index of the statistic that
         # each statistic takes its value from after the swap
-        swap_idx = []
-        for names in Util.moment_names(self.num_pops):
-            lookup = {mom: ii for ii, mom in enumerate(names)}
-            idx = []
-            for mom in names:
-                pops_mom = [int(p) for p in mom.split("_")[1:]]
-                pops_mom_new = [d.get(p) for p in pops_mom]
-                mom_new = (
-                    mom.split("_")[0] + "_" + "_".join([str(p) for p in pops_mom_new])
-                )
-                idx.append(lookup[Util.map_moment(mom_new)])
-            swap_idx.append(idx)
-        ld_idx, h_idx = swap_idx
+        key = ("swap", self.num_pops, min(pop0, pop1), max(pop0, pop1))
+        if key not in _index_cache:
+            swap_idx = []
+            for names in Util.moment_names(self.num_pops):
+                lookup = {mom: ii for ii, mom in enumerate(names)}
+                idx = []
+                for mom in names:
+                    pops_mom = [int(p) for p in mom.split("_")[1:]]
+                    pops_mom_new = [d.get(p) for p in pops_mom]
+                    mom_new = (
+                        mom.split("_")[0]
+                        + "_"
+                        + "_".join([str(p) for p in pops_mom_new])
+                    )
+                    idx.append(lookup[Util.map_moment(mom_new)])
+                swap_idx.append(np.array(idx))
+            _index_cache[key] = swap_idx
+        ld_idx, h_idx = _index_cache[key]
         ys_new = [np.asarray(y, dtype=float)[ld_idx] for y in self[:-1]]
         h_new = np.asarray(self[-1], dtype=float)[h_idx]
 
@@ -448,13 +463,19 @@ class LDstats(list):
 
         # multiple pop indices to marginalize over: we keep the LD and
         # heterozygosity statistics that involve none of those populations
-        keep_ld, keep_h = [
-            [
-                len(np.intersect1d(pops, [int(p) for p in mom.split("_")[1:]])) == 0
-                for mom in names
+        key = ("marginalize", self.num_pops, tuple(sorted(int(p) for p in pops)))
+        if key not in _index_cache:
+            _index_cache[key] = [
+                np.array(
+                    [
+                        len(np.intersect1d(pops, [int(p) for p in mom.split("_")[1:]]))
+                        == 0
+                        for mom in names
+                    ]
+                )
+                for names in Util.moment_names(self.num_pops)
             ]
-            for names in Util.moment_names(self.num_pops)
-        ]
+        keep_ld, keep_h = _index_cache[key]
         y_new = [np.asarray(y, dtype=float)[keep_ld] for y in self[:-1]] + [
             np.asarray(self[-1], dtype=float)[keep_h]
         ]
