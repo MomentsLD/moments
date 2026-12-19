@@ -326,6 +326,14 @@ class ComputeLDStatisticsArguments(unittest.TestCase):
         with self.assertWarns(UserWarning):
             self.check_args(rec_map_file=self.map_file)
 
+    def test_warn_map_sep_deprecated(self):
+        # map_sep has no effect and is deprecated. The warning is issued before the
+        # arguments are checked, so here a missing bed file then raises an error.
+        missing = os.path.join(self.tmpdir.name, "missing.txt")
+        with self.assertWarns(DeprecationWarning):
+            with self.assertRaises(FileNotFoundError):
+                self.compute(bp_bins=[0, 1000], bed_file=missing, map_sep="\t")
+
     def test_warn_min_bp_without_bed_file(self):
         # min_bp filters the features of a bed file, so it's ignored without one.
         with self.assertWarns(UserWarning):

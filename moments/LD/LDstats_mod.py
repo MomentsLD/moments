@@ -395,14 +395,6 @@ class LDstats(list):
         if pop0 == pop1:
             return self
 
-        mom_list = Util.moment_names(self.num_pops)
-        h_new = np.zeros(len(mom_list[-1]))
-
-        if len(self) == 2:
-            y_new = np.zeros(len(mom_list[0]))
-        if len(self) > 2:
-            ys_new = [np.zeros(len(mom_list[0])) for i in range(len(self) - 1)]
-
         pops_old = list(range(self.num_pops))
         pops_new = list(range(self.num_pops))
         pops_new[pop0] = pop1
@@ -410,28 +402,23 @@ class LDstats(list):
 
         d = dict(zip(pops_old, pops_new))
 
-        # swap heterozygosity statistics
-        for ii, mom in enumerate(mom_list[-1]):
-            pops_mom = [int(p) for p in mom.split("_")[1:]]
-            pops_mom_new = [d.get(p) for p in pops_mom]
-            mom_new = mom.split("_")[0] + "_" + "_".join([str(p) for p in pops_mom_new])
-            h_new[ii] = self[-1][mom_list[-1].index(Util.map_moment(mom_new))]
-
-        # swap LD statistics
-        if len(self) > 1:
-            for ii, mom in enumerate(mom_list[0]):
+        # for the LD and heterozygosity statistics, the index of the statistic that
+        # each statistic takes its value from after the swap
+        swap_idx = []
+        for names in Util.moment_names(self.num_pops):
+            lookup = {mom: ii for ii, mom in enumerate(names)}
+            idx = []
+            for mom in names:
                 pops_mom = [int(p) for p in mom.split("_")[1:]]
                 pops_mom_new = [d.get(p) for p in pops_mom]
                 mom_new = (
                     mom.split("_")[0] + "_" + "_".join([str(p) for p in pops_mom_new])
                 )
-                if len(self) == 2:
-                    y_new[ii] = self[0][mom_list[0].index(Util.map_moment(mom_new))]
-                elif len(self) > 2:
-                    for jj in range(len(self) - 1):
-                        ys_new[jj][ii] = self[jj][
-                            mom_list[0].index(Util.map_moment(mom_new))
-                        ]
+                idx.append(lookup[Util.map_moment(mom_new)])
+            swap_idx.append(idx)
+        ld_idx, h_idx = swap_idx
+        ys_new = [np.asarray(y, dtype=float)[ld_idx] for y in self[:-1]]
+        h_new = np.asarray(self[-1], dtype=float)[h_idx]
 
         if self.pop_ids is not None:
             current_order = self.pop_ids
@@ -439,12 +426,7 @@ class LDstats(list):
         else:
             new_order = None
 
-        if len(self) == 1:
-            return LDstats([h_new], num_pops=self.num_pops, pop_ids=new_order)
-        elif len(self) == 2:
-            return LDstats([y_new, h_new], num_pops=self.num_pops, pop_ids=new_order)
-        else:
-            return LDstats(ys_new + [h_new], num_pops=self.num_pops, pop_ids=new_order)
+        return LDstats(ys_new + [h_new], num_pops=self.num_pops, pop_ids=new_order)
 
     def marginalize(self, pops):
         """
@@ -458,25 +440,18 @@ class LDstats(list):
         if self.num_pops == len(pops):
             raise ValueError("Marginalization would remove all populations.")
 
-        # multiple pop indices to marginalize over
-        names_from_ld, names_from_h = Util.moment_names(self.num_pops)
-        names_to_ld, names_to_h = Util.moment_names(self.num_pops - len(pops))
-        y_new = [np.zeros(len(names_to_ld)) for i in range(len(self) - 1)] + [
-            np.zeros(len(names_to_h))
+        # multiple pop indices to marginalize over: we keep the LD and
+        # heterozygosity statistics that involve none of those populations
+        keep_ld, keep_h = [
+            [
+                len(np.intersect1d(pops, [int(p) for p in mom.split("_")[1:]])) == 0
+                for mom in names
+            ]
+            for names in Util.moment_names(self.num_pops)
         ]
-        count = 0
-        for mom in names_from_ld:
-            mom_pops = [int(p) for p in mom.split("_")[1:]]
-            if len(np.intersect1d(pops, mom_pops)) == 0:
-                for ii in range(len(y_new) - 1):
-                    y_new[ii][count] = self[ii][names_from_ld.index(mom)]
-                count += 1
-        count = 0
-        for mom in names_from_h:
-            mom_pops = [int(p) for p in mom.split("_")[1:]]
-            if len(np.intersect1d(pops, mom_pops)) == 0:
-                y_new[-1][count] = self[-1][names_from_h.index(mom)]
-                count += 1
+        y_new = [np.asarray(y, dtype=float)[keep_ld] for y in self[:-1]] + [
+            np.asarray(self[-1], dtype=float)[keep_h]
+        ]
 
         if self.pop_ids == None:
             return LDstats(y_new, num_pops=self.num_pops - len(pops))
@@ -976,7 +951,8 @@ def %(method)s(self, other):
         :type nu: list or function
         :param tf: Total time to integrate
         :type tf: float
-        :param dt: Integration timestep. This is deprecated! Use `dt_fac` instead.
+        :param dt: Deprecated and has no effect (will be removed in version 1.8.0).
+            Use `dt_fac` instead.
         :type dt: float
         :param dt_fac: The integration time step factor, so that dt is determined by
             `tf * dt_fac`. With ``adapt_dt``, this is the longest time step.
@@ -1063,8 +1039,10 @@ def %(method)s(self, other):
         #    dt_adj = dt * 1.0
         if dt is not None:
             warnings.warn(
-                "dt is deprecated, use dt_fac to control integration time steps",
+                "dt is deprecated and has no effect, and will be removed in version "
+                "1.8.0. Use dt_fac to control integration time steps.",
                 DeprecationWarning,
+                stacklevel=2,
             )
         if dt_fac <= 0 or dt_fac > 1:
             raise ValueError("dt_fac must be between 0 and 1")

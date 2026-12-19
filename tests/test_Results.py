@@ -166,6 +166,22 @@ class IntegrationValidityTestCase(unittest.TestCase):
         with self.assertRaises(ValueError):
             fs.integrate([1], -1)
 
+    def test_population_sizes_and_migration_must_match_populations(self):
+        # Npop (as a list or a function) must give one size per population, and m (as
+        # an array or a function) must be a square matrix with one row per population.
+        fs = moments.Demographics2D.snm([10, 10])
+        m = [[0, 1], [1, 0]]
+        for Npop in ([1], [1, 2, 3], lambda t: [1, 2, 3]):
+            with self.assertRaises(ValueError):
+                fs.copy().integrate(Npop, 0.1, m=m)
+            with self.assertRaises(ValueError):
+                fs.copy().integrate(Npop, 0.1)
+        for m in (np.ones((3, 3)), [[1]], 1.0, lambda t: np.ones((3, 3))):
+            with self.assertRaises(ValueError):
+                fs.copy().integrate([1, 2], 0.1, m=m)
+        with self.assertRaises(ValueError):
+            moments.Demographics1D.snm([10]).integrate([1, 2], 0.1)
+
     def test_negative_integration_sizes(self):
         fs = moments.Demographics1D.snm([20])
         with self.assertRaises(ValueError):

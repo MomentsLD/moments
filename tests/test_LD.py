@@ -73,6 +73,25 @@ class LDTestCase(unittest.TestCase):
             F = moments.TwoLocus.Demographics.equilibrium(ns, rho=rho).project(4)
             self.assertTrue(np.allclose(y[ii], [F.D2(), F.Dz(), F.pi2()], rtol=5e-2))
 
+    def test_rhos_together_match_each_rho_alone(self):
+        # The LD statistics for all rho are integrated as one system. Integrating
+        # several rho together should give the same LD statistics as integrating
+        # each rho alone (up to rounding), here with three populations, size
+        # changes, and migration.
+        rhos = [0, 1, 20, 300]
+
+        def integrate(rho):
+            y = moments.LD.Demographics1D.snm(rho=rho).split(0).split(1)
+            m = [[0, 1, 0], [2, 0, 1], [0, 1, 0]]
+            y.integrate(lambda t: [1 + 5 * t, 0.3, 2], 0.1, rho=rho, m=m)
+            return y
+
+        together = integrate(rhos)
+        for ii, rho in enumerate(rhos):
+            alone = integrate(rho)
+            self.assertTrue(np.allclose(together[ii], alone[0], rtol=1e-12, atol=0))
+            self.assertTrue(np.allclose(together[-1], alone[-1], rtol=1e-12, atol=0))
+
 
 class SplitStats(unittest.TestCase):
     def setUp(self):
