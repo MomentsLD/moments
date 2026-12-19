@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 import numpy as np
 from . import Util
 
@@ -441,7 +443,8 @@ def migration_ld(num_pops, mig_mat, frozen=None):
             Y_indexes[stat][(kk, ll, jj, ii)] = i
             Y_indexes[stat][(ll, kk, jj, ii)] = i
 
-    M = np.zeros((len(Ys), len(Ys)))
+    # the nonzero entries, accumulated by (row, column), for a sparse matrix
+    M = defaultdict(float)
     for ii, mom in enumerate(Ys):
         name = mom.split("_")[0]
         pops = [int(p) for p in mom.split("_")[1:]]
@@ -945,7 +948,10 @@ def migration_ld(num_pops, mig_mat, frozen=None):
                             pop4
                         ][ss]
 
-    return csc_matrix(M)
+    rows, cols = zip(*M.keys()) if M else ((), ())
+    M = csc_matrix((list(M.values()), (rows, cols)), shape=(len(Ys), len(Ys)))
+    M.eliminate_zeros()
+    return M
 
 
 def admix_h(num_pops, pop1, pop2, f):
@@ -993,10 +999,13 @@ def admix_h(num_pops, pop1, pop2, f):
 def admix_ld(num_pops, pop1, pop2, f):
     moms_from = Util.moment_names(num_pops)[0]
     moms_to = Util.moment_names(num_pops + 1)[0]
-    A = np.zeros((len(moms_to), len(moms_from)))
+    # the position of each statistic in moms_from
+    lookup = {mom: i for i, mom in enumerate(moms_from)}
+    # the nonzero entries, accumulated by (row, column), for a sparse matrix
+    A = defaultdict(float)
     for ii, mom_to in enumerate(moms_to):
-        if mom_to in moms_from:  # doesn't involve new pop (unchanged)
-            A[ii, moms_from.index(mom_to)] = 1
+        if mom_to in lookup:  # doesn't involve new pop (unchanged)
+            A[ii, lookup[mom_to]] = 1
         else:  # moments are either DD, Dz, or pi2. we handle each in turn
             mom_name = mom_to.split("_")[0]
             if mom_name == "DD":
@@ -1006,161 +1015,139 @@ def admix_ld(num_pops, pop1, pop2, f):
                 if i1 == i2 == num_pops:  # DD_new_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         2 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{1}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 2
 
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         1.0 / 2 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 2 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 2 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1.0 / 2 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         1.0 / 2 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 2 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 2 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1.0 / 2 * f * (1 - f) ** 2
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -2 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -2 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -2 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -2 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
@@ -1168,48 +1155,36 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop1:  # DD_pop1_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
@@ -1217,48 +1192,36 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop2:  # DD_pop2_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{1}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("DD_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
@@ -1266,48 +1229,44 @@ def admix_ld(num_pops, pop1, pop2, f):
                 else:  # DD_non-source_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{0}_{2}".format(pop1, pop2, i1))
-                        ),
+                        lookup[Util.map_moment("DD_{0}_{2}".format(pop1, pop2, i1))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("DD_{1}_{2}".format(pop1, pop2, i1))
-                        ),
+                        lookup[Util.map_moment("DD_{1}_{2}".format(pop1, pop2, i1))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         -1.0 / 4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         1.0 / 4 * f * (1 - f)
                     )
@@ -1320,130 +1279,114 @@ def admix_ld(num_pops, pop1, pop2, f):
                 if i1 == i2 == i3 == num_pops:  # Dz_new_new_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         f**3
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += f**2 * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += f**2 * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += f**2 * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 3
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**3 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) * (1 - 2 * f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) ** 2 * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) ** 2 * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) ** 3
                     )
@@ -1451,160 +1394,136 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop1 and i2 == i3 == num_pops:  # Dz_pop1_new_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 2
 
                 elif i1 == pop2 and i2 == i3 == num_pops:  # Dz_pop2_new_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 2
 
                 elif i2 == i3 == num_pops:  # Dz_non-source_new_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (1 - f) ** 2
 
                 elif i1 == i3 == num_pops and i2 == pop1:  # Dz_new_pop1_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 2
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) ** 2
                     )
@@ -1612,76 +1531,68 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == i3 == num_pops and i2 == pop2:  # Dz_ne2_pop2_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (1 - f) ** 2
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) ** 2
                     )
@@ -1689,88 +1600,88 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == i3 == num_pops:  # Dz_new_non-source_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         f**2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f * (1 - f)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (1 - f) ** 2
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f**2 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f) * (1 - 2 * f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f) ** 2
                     )
@@ -1778,48 +1689,44 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop1 and i3 == pop1:  # Dz_new_pop1_pop1
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -1827,48 +1734,44 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop1 and i3 == pop2:  # Dz_new_pop1_pop2
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -1876,48 +1779,44 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop2 and i3 == pop1:  # Dz_new_pop2_pop1
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -1925,48 +1824,44 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop2 and i3 == pop2:  # Dz_new_pop2_pop2
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -1974,56 +1869,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop1:  # Dz_new_pop1_non
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{0}_{2}".format(pop1, pop2, i3))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{0}_{2}".format(pop1, pop2, i3))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{0}_{0}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{0}_{1}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2031,56 +1926,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i2 == pop2:  # Dz_new_pop2_non
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{1}_{2}".format(pop1, pop2, i3))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{1}_{2}".format(pop1, pop2, i3))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{1}_{0}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{1}_{1}_{2}".format(pop1, pop2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2088,56 +1983,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i3 == pop1:  # Dz_new_non_pop1
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2145,56 +2040,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops and i3 == pop2:  # Dz_new_non_pop2
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2204,56 +2099,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 ):  # Dz_new_non_non (same non-source pop)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{2}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{2}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i2)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2261,56 +2156,56 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == num_pops:  # Dz_new_non1_non2 (different non-source pops)
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{3}".format(pop1, pop2, i2, i3))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{3}".format(pop1, pop2, i2, i3))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
 
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         -4 * f * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment(
                                 "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i2, i3)
                             )
-                        ),
+                        ],
                     ] += (
                         4 * f * (1 - f)
                     )
@@ -2318,15 +2213,11 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop1 and i2 == pop1 and i3 == num_pops:  # Dz_pop1_pop1_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
@@ -2334,15 +2225,11 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop1 and i2 == pop2 and i3 == num_pops:  # Dz_pop1_pop2_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{0}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
@@ -2350,15 +2237,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop1 and i3 == num_pops:  # Dz_pop1_non_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{0}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2366,15 +2253,11 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop2 and i2 == pop1 and i3 == num_pops:  # Dz_pop2_pop1_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{0}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
@@ -2382,15 +2265,11 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop2 and i2 == pop2 and i3 == num_pops:  # Dz_pop2_pop2_new
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{0}".format(pop1, pop2))],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
-                            Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        lookup[Util.map_moment("Dz_{1}_{1}_{1}".format(pop1, pop2))],
                     ] += (
                         1 - f
                     )
@@ -2398,15 +2277,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == pop2 and i3 == num_pops:  # Dz_pop2_non_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{0}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{1}_{2}_{1}".format(pop1, pop2, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2414,15 +2293,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i2 == pop1 and i3 == num_pops:  # Dz_non_pop1_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{0}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2430,15 +2309,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i2 == pop2 and i3 == num_pops:  # Dz_non_pop2_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{1}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2446,15 +2325,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i1 == i2 and i3 == num_pops:  # Dz_non_non_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{2}_{0}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{2}_{1}".format(pop1, pop2, i1))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2462,15 +2341,15 @@ def admix_ld(num_pops, pop1, pop2, f):
                 elif i3 == num_pops:  # Dz_non1_non2_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{3}_{0}".format(pop1, pop2, i1, i2))
-                        ),
+                        ],
                     ] += f
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("Dz_{2}_{3}_{1}".format(pop1, pop2, i1, i2))
-                        ),
+                        ],
                     ] += (
                         1 - f
                     )
@@ -2484,910 +2363,910 @@ def admix_ld(num_pops, pop1, pop2, f):
                 if i1 == i2 == i3 == i4 == num_pops:  # pi2_new_new_new_new
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**4
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         2 * f**3 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{0}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         2 * f**3 * (1 - f)
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         4 * f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{0}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         2 * f * (1 - f) ** 3
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{0}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         f**2 * (1 - f) ** 2
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{0}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (
                         2 * f * (1 - f) ** 3
                     )
                     A[
                         ii,
-                        moms_from.index(
+                        lookup[
                             Util.map_moment("pi2_{1}_{1}_{1}_{1}".format(pop1, pop2))
-                        ),
+                        ],
                     ] += (1 - f) ** 4
 
                 elif i2 == i3 == i4 == num_pops:
                     if i1 == pop1:  # pi2_pop1_new_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**3
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f**2 * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f**2 * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 3
 
                     elif i1 == pop2:  # pi2_pop2_new_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**3
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f**2 * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f**2 * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 3
 
                     else:  # pi2_non-source_new_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**3
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f**2 * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f**2 * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f) ** 2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 3
 
                 elif i3 == i4 == num_pops:
                     if i1 == i2 == pop1:  # pi2_pop1_pop1_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop1 and i2 == pop2:  # pi2_pop1_pop2_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop1:  # pi2_pop1_non-source_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2 and i2 == pop1:  # pi2_pop2_pop1_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2 and i2 == pop2:  # pi2_pop2_pop2_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2:  # pi2_pop2_non-source_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i2 == pop1:  # pi2_non-source_pop1_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i2 == pop2:  # pi2_non-source_pop2_new_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == i2:  # pi2_non_non_new_new (non-source pops are the same)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     else:  # pi2_non1_non2_new_new (differenc=t non-source pops)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{0}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{1}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             2 * f * (1 - f)
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{1}_{1}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                 elif i2 == num_pops and i4 == num_pops:
                     if i1 == pop1 and i3 == pop1:  # pi2_pop1_new_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop1 and i3 == pop2:  # pi2_pop1_new_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop1:  # pi2_pop1_new_non-source_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2 and i3 == pop1:  # pi2_pop2_new_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2 and i3 == pop2:  # pi2_pop2_new_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == pop2:  # pi2_pop2_new_non-source_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i3 == pop1:  # pi2_non_new_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i3 == pop2:  # pi2_non_new_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     elif i1 == i3:  # pi2_non_new_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                     else:  # pi2_non1_new_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             f**2
                         )
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f * (1 - f)
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (1 - f) ** 2
 
                 elif i4 == num_pops:
@@ -3396,19 +3275,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_pop1_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3418,19 +3297,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_pop1_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3438,19 +3317,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i2 == pop1:  # pi2_pop1_pop1_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3460,19 +3339,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_pop2_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3482,19 +3361,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_pop2_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3502,19 +3381,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i2 == pop2:  # pi2_pop1_pop2_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3522,19 +3401,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i3 == pop1:  # pi2_pop1_non_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3542,19 +3421,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i3 == pop2:  # pi2_pop1_non_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3562,19 +3441,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i2 == i3:  # pi2_pop1_non_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3582,19 +3461,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1:  # pi2_pop1_non1_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3604,19 +3483,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_pop1_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3626,19 +3505,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_pop1_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3646,19 +3525,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i2 == pop1:  # pi2_pop2_pop1_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3668,19 +3547,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_pop2_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3690,19 +3569,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_pop2_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3710,19 +3589,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i2 == pop2:  # pi2_pop2_pop2_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3730,19 +3609,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i3 == pop1:  # pi2_pop2_non_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3750,19 +3629,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i3 == pop2:  # pi2_pop2_non_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3770,19 +3649,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i2 == i3:  # pi2_pop2_non_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3790,19 +3669,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2:  # pi2_pop2_non1_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3810,19 +3689,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop1 and i3 == pop1:  # pi2_non_pop1_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3830,19 +3709,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop1 and i3 == pop2:  # pi2_non_pop1_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3850,19 +3729,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop1 and i1 == i3:  # pi2_non_pop1_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3870,19 +3749,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop1:  # pi2_non1_pop1_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3890,19 +3769,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop2 and i3 == pop1:  # pi2_non_pop2_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3910,19 +3789,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop2 and i3 == pop2:  # pi2_non_pop2_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3930,19 +3809,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop2 and i1 == i3:  # pi2_non_pop2_non_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3950,19 +3829,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == pop2:  # pi2_non1_pop2_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3970,19 +3849,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1 and i1 == i2:  # pi2_non1_non1_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -3990,19 +3869,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2 and i1 == i2:  # pi2_non1_non1_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4010,19 +3889,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i2 == i3:  # pi2_non1_non1_non1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4030,19 +3909,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i2:  # pi2_non1_non1_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4050,19 +3929,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1:  # pi2_non1_non2_pop1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{0}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{1}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4070,19 +3949,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2:  # pi2_non1_non2_pop2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{1}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{1}_{1}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4090,19 +3969,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i3:  # pi2_non1_non2_non1_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{2}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{1}_{2}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4110,19 +3989,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i2 == i3:  # pi2_non1_non2_non2_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{3}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{1}_{3}".format(pop1, pop2, i1, i2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4130,19 +4009,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     else:  # pi2_non1_non2_non3_new
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{0}_{4}".format(pop1, pop2, i1, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{2}_{3}_{1}_{4}".format(pop1, pop2, i1, i2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4153,19 +4032,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_new_pop1_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4175,19 +4054,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_new_pop1_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4195,19 +4074,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i3 == pop1:  # pi2_pop1_new_pop1_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4217,19 +4096,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_new_pop2_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4239,19 +4118,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop1_new_pop2_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4259,19 +4138,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i3 == pop2:  # pi2_pop1_new_pop2_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4279,19 +4158,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i4 == pop1:  # pi2_pop1_new_non_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4299,19 +4178,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i4 == pop2:  # pi2_pop1_new_non_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4319,19 +4198,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1 and i3 == i4:  # pi2_pop1_new_non_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{2}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{2}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4339,19 +4218,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop1:  # pi2_pop1_new_non1_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{0}_{2}_{3}".format(pop1, pop2, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{2}_{3}".format(pop1, pop2, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4361,19 +4240,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_new_pop1_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{0}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4383,19 +4262,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_new_pop1_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4403,19 +4282,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i3 == pop1:  # pi2_pop2_new_pop1_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4425,19 +4304,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_new_pop2_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4447,19 +4326,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     ):  # pi2_pop2_new_pop2_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{1}".format(pop1, pop2)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4467,19 +4346,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i3 == pop2:  # pi2_pop2_new_pop2_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{2}".format(pop1, pop2, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4487,19 +4366,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i4 == pop1:  # pi2_pop2_new_non_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{0}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4507,19 +4386,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i4 == pop2:  # pi2_pop2_new_non_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{1}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4527,19 +4406,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2 and i3 == i4:  # pi2_pop2_new_non_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{2}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{2}_{2}".format(pop1, pop2, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4547,19 +4426,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == pop2:  # pi2_pop2_new_non1_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{1}_{2}_{3}".format(pop1, pop2, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{1}_{2}_{3}".format(pop1, pop2, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4567,19 +4446,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1 and i4 == pop1:  # pi2_non_new_pop1_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{0}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4587,19 +4466,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1 and i4 == pop2:  # pi2_non_new_pop1_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4607,19 +4486,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1 and i1 == i4:  # pi2_non_new_pop1_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4627,19 +4506,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop1:  # pi2_non1_new_pop1_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4647,19 +4526,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2 and i4 == pop1:  # pi2_non_new_pop2_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4667,19 +4546,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2 and i4 == pop2:  # pi2_non_new_pop2_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{1}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4687,19 +4566,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2 and i1 == i4:  # pi2_non_new_pop2_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4707,19 +4586,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i3 == pop2:  # pi2_non1_new_pop2_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4727,19 +4606,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i3 and i4 == pop1:  # pi2_non_new_non_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4747,19 +4626,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i3 and i4 == pop2:  # pi2_non_new_non_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4767,19 +4646,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i3 == i4:  # pi2_non_new_non_non
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{2}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{2}_{2}".format(pop1, pop2, i1)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4787,19 +4666,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i1 == i3:  # pi2_non1_new_non1_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{2}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{2}_{3}".format(pop1, pop2, i1, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4807,19 +4686,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i4 == pop1:  # pi2_non1_new_non2_pop1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{0}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4827,19 +4706,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i4 == pop2:  # pi2_non1_new_non2_pop2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{1}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4847,19 +4726,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i4 == i1:  # pi2_non1_new_non2_non1
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{2}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{2}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4867,19 +4746,19 @@ def admix_ld(num_pops, pop1, pop2, f):
                     elif i4 == i3:  # pi2_non1_new_non2_non2
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{3}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{3}_{3}".format(pop1, pop2, i1, i3)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
@@ -4887,21 +4766,25 @@ def admix_ld(num_pops, pop1, pop2, f):
                     else:  # pi2_non1_new_non2_non3
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{0}_{2}_{3}_{4}".format(pop1, pop2, i1, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += f
                         A[
                             ii,
-                            moms_from.index(
+                            lookup[
                                 Util.map_moment(
                                     "pi2_{1}_{2}_{3}_{4}".format(pop1, pop2, i1, i3, i4)
                                 )
-                            ),
+                            ],
                         ] += (
                             1 - f
                         )
 
+    rows, cols = zip(*A.keys()) if A else ((), ())
+    shape = (len(moms_to), len(moms_from))
+    A = csc_matrix((list(A.values()), (rows, cols)), shape=shape)
+    A.eliminate_zeros()
     return A

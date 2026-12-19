@@ -128,6 +128,14 @@ def admix(Y, num_pops, pop1, pop2, f):
 ## Transition matrices
 ##
 
+# The LD drift, migration and mutation matrices are linear in 1/nu, the migration
+# rates and theta. We build the matrix of each population for size 1, of each
+# pair of populations for migration rate 1, and of each population for theta = 1,
+# the first time each is needed, and keep them for the rest of the session. The
+# matrices for given parameters are then sums of these, weighted by the
+# parameter values.
+_matrix_cache = {}
+
 
 def drift(num_pops, nus, frozen=None, rho=None):
     """
@@ -136,7 +144,20 @@ def drift(num_pops, nus, frozen=None, rho=None):
     """
     Dh = Matrices.drift_h(num_pops, nus, frozen=frozen)
     if rho is not None:
-        Dld = Matrices.drift_ld(num_pops, nus, frozen=frozen)
+        num_stats = len(Util.ld_names(num_pops))
+        Dld = csc_matrix((num_stats, num_stats))
+        for i in range(num_pops):
+            # frozen populations have no drift
+            if frozen is not None and frozen[i]:
+                continue
+            key = ("drift", num_pops, i)
+            if key not in _matrix_cache:
+                sizes = [np.inf] * num_pops
+                sizes[i] = 1.0
+                D = Matrices.drift_ld(num_pops, sizes)
+                D.eliminate_zeros()
+                _matrix_cache[key] = D
+            Dld = Dld + _matrix_cache[key] / nus[i]
     else:
         Dld = None
     return Dh, Dld
@@ -152,7 +173,23 @@ def mutation(num_pops, theta, frozen=None, selfing=None, rho=None):
     ### mutation for ld also has dependence on H
     Uh = Matrices.mutation_h(num_pops, theta, frozen=frozen, selfing=selfing)
     if rho is not None:
-        Uld = Matrices.mutation_ld(num_pops, theta, frozen=frozen, selfing=selfing)
+        num_ld, num_h = len(Util.ld_names(num_pops)), len(Util.het_names(num_pops))
+        Uld = csc_matrix((num_ld, num_h))
+        for i in range(num_pops):
+            # frozen populations have no new mutations
+            if frozen is not None and frozen[i]:
+                continue
+            key = ("mutation", num_pops, i)
+            if key not in _matrix_cache:
+                # theta = 1 in population i and 0 in the others
+                U = Matrices.mutation_ld(
+                    num_pops, 1.0, frozen=[j != i for j in range(num_pops)]
+                )
+                U.eliminate_zeros()
+                _matrix_cache[key] = U
+            # as in mutation_ld, theta is scaled by 1 - selfing / 2
+            s = 0 if selfing is None or selfing[i] is None else selfing[i]
+            Uld = Uld + theta * (1 - s / 2.0) * _matrix_cache[key]
     else:
         Uld = None
     return Uh, Uld
@@ -178,9 +215,23 @@ def migration(num_pops, m, frozen=None, rho=None):
     Build the migration transition matrices for the given number of populations
     and migration matrix m.
     """
+    # copy m, as migration_h sets the rates to and from frozen populations to zero
+    m = np.array(m, dtype=float)
     Mh = Matrices.migration_h(num_pops, m, frozen=frozen)
     if rho is not None:
-        Mld = Matrices.migration_ld(num_pops, m, frozen=frozen)
+        num_stats = len(Util.ld_names(num_pops))
+        Mld = csc_matrix((num_stats, num_stats))
+        for i in range(num_pops):
+            for j in range(num_pops):
+                # there is no migration to or from frozen populations
+                if m[i, j] == 0 or (frozen is not None and (frozen[i] or frozen[j])):
+                    continue
+                key = ("migration", num_pops, i, j)
+                if key not in _matrix_cache:
+                    rates = np.zeros((num_pops, num_pops))
+                    rates[i, j] = 1.0
+                    _matrix_cache[key] = Matrices.migration_ld(num_pops, rates)
+                Mld = Mld + m[i, j] * _matrix_cache[key]
     else:
         Mld = None
     return Mh, Mld
