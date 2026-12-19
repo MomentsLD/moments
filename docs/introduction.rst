@@ -63,6 +63,12 @@ If you use ``moments.TwoLocus`` in your research, please cite:
 Change log
 **********
 
+1.7.3
+=====
+- LD and SFS integration has been updated to be second-order accurate in time
+- ``adapt_dt`` added to ``LDstats.integrate``, and ``moments.Demes.LD`` accepts
+  ``dt_fac`` and ``adapt_dt``, following the SFS approach from v1.7.2
+
 1.7.2
 =====
 - Jackknife matrices are stored as three weights per row instead of dense

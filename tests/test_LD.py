@@ -342,6 +342,44 @@ class IntegrationTimeSteps(unittest.TestCase):
         err2 = np.max(np.abs(integrate(0.02) - ref) / scale)
         self.assertGreater(err1 / err2, 3)
 
+    def test_adapt_dt_bottleneck(self):
+        # A sudden reduction to nu=0.01 with dt_fac=0.1: with fixed time steps the
+        # LD statistics are far from a small-step reference, while with adapt_dt
+        # they agree closely.
+        rho = [0, 10, 1000]
+        y0 = moments.LD.Demographics1D.snm(rho=rho)
+
+        def integrate(dt_fac, adapt_dt):
+            y = copy.deepcopy(y0)
+            y.integrate([0.01], 0.5, rho=rho, dt_fac=dt_fac, adapt_dt=adapt_dt)
+            return np.array(y[:-1])
+
+        ref = integrate(0.0001, False)
+        scale = np.abs(ref).max(axis=1, keepdims=True)
+        err_fixed = np.max(np.abs(integrate(0.1, False) - ref) / scale)
+        err_adapt = np.max(np.abs(integrate(0.1, True) - ref) / scale)
+        self.assertGreater(err_fixed, 1)
+        self.assertLess(err_adapt, 1e-4)
+
+    def test_adapt_dt_smooth(self):
+        # A split followed by growth and migration: with adapt_dt, the LD and
+        # heterozygosity statistics agree with a small-step reference.
+        rho = [0, 1, 10, 100]
+        y0 = moments.LD.Demographics1D.snm(rho=rho).split(0)
+        nu = lambda t: [0.1 * 100 ** (t / 0.5), 1.0]
+
+        def integrate(dt_fac, adapt_dt):
+            y = copy.deepcopy(y0)
+            y.integrate(
+                nu, 0.5, rho=rho, m=[[0, 1], [1, 0]], dt_fac=dt_fac, adapt_dt=adapt_dt
+            )
+            return y
+
+        ref = integrate(0.0005, False)
+        y = integrate(0.02, True)
+        for a, b in zip(y, ref):
+            self.assertLess(np.max(np.abs(a - b)) / np.abs(b).max(), 1e-4)
+
 
 class TestDemographics1D(unittest.TestCase):
     def setUp(self):
