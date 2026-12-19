@@ -61,8 +61,9 @@ class AdaptiveTimeStep(unittest.TestCase):
 
     def test_unchanged_when_no_step_is_shortened(self):
         # At equilibrium and constant size, the full step and the two half steps
-        # agree, so no step is shortened and adapt_dt=True gives exactly the same
-        # result as the default, without and with selection.
+        # agree, so no step is shortened and adapt_dt=True gives the same result as
+        # the default (up to rounding, as the two half steps are kept), without and
+        # with selection.
         n = 100
         for gamma in (0, -1.0):
             fs0 = moments.Spectrum(
@@ -72,7 +73,7 @@ class AdaptiveTimeStep(unittest.TestCase):
             fs.integrate([1], 0.1, gamma=gamma)
             fs_adapt = fs0.copy()
             fs_adapt.integrate([1], 0.1, gamma=gamma, adapt_dt=True)
-            self.assertTrue(np.array_equal(fs.data, fs_adapt.data))
+            self.assertTrue(np.allclose(fs.data, fs_adapt.data, rtol=1e-12, atol=0))
 
     def test_three_populations_with_migration(self):
         # With three or more populations, integrate_nD updates the spectrum in place,
