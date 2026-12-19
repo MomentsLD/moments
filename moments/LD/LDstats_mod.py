@@ -951,7 +951,8 @@ def %(method)s(self, other):
         :type nu: list or function
         :param tf: Total time to integrate
         :type tf: float
-        :param dt: Integration timestep. This is deprecated! Use `dt_fac` instead.
+        :param dt: Deprecated and has no effect (will be removed in version 1.8.0).
+            Use `dt_fac` instead.
         :type dt: float
         :param dt_fac: The integration time step factor, so that dt is determined by
             `tf * dt_fac`. With ``adapt_dt``, this is the longest time step.
@@ -1038,8 +1039,10 @@ def %(method)s(self, other):
         #    dt_adj = dt * 1.0
         if dt is not None:
             warnings.warn(
-                "dt is deprecated, use dt_fac to control integration time steps",
+                "dt is deprecated and has no effect, and will be removed in version "
+                "1.8.0. Use dt_fac to control integration time steps.",
                 DeprecationWarning,
+                stacklevel=2,
             )
         if dt_fac <= 0 or dt_fac > 1:
             raise ValueError("dt_fac must be between 0 and 1")
