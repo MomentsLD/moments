@@ -3,7 +3,7 @@ import numpy as np
 import copy
 import itertools
 import warnings
-from scipy.sparse import identity
+from scipy.sparse import block_diag, identity
 from scipy.sparse.linalg import factorized
 from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import inv as spinv
@@ -219,7 +219,17 @@ def integrate(
         nus = [float(nu_pop) for nu_pop in nu]
 
     Uh, Uld = mutation(num_pops, theta, frozen=frozen, selfing=selfing, rho=rho)
-    R = recombination(num_pops, rho=rhos, frozen=frozen, selfing=selfing)
+    # The LD statistics for all rho are integrated as one system, with a
+    # block-diagonal transition matrix that has one block for each rho, so that
+    # the matrices are built and factorized once for all rho. The blocks differ
+    # only in the recombination matrices on their diagonals.
+    num_rhos = len(rhos)
+    if num_rhos > 0:
+        R1 = recombination(num_pops, rho=1.0, frozen=frozen, selfing=selfing)
+        R = block_diag([r * R1 for r in rhos], format="csc")
+        y = np.concatenate(ys)
+    else:
+        y = None
     with_migration = num_pops > 1 and m is not None and np.any(np.array(m) != 0)
     if with_migration:
         Mh, Mld = migration(num_pops, m, frozen=frozen, rho=rho)
@@ -231,7 +241,7 @@ def integrate(
     nus_last = None
     solvers = {}
 
-    def step(h, ys, t, dt):
+    def step(h, y, t, dt):
         # takes one step of length dt from time t
         nonlocal nus, nus_last, Ab_h, Ab_ld, solvers
         if callable(nu):
@@ -239,7 +249,16 @@ def integrate(
         if nus != nus_last:
             Dh, Dld = drift(num_pops, nus, frozen=frozen, rho=rho)
             Ab_h = Dh + Mh if with_migration else Dh
-            Ab_ld = [Dld + Mld + R_i if with_migration else Dld + R_i for R_i in R]
+            if num_rhos > 0:
+                B = (Dld + Mld if with_migration else Dld).tocsc()
+                # the block-diagonal matrix with B in each of the num_rhos blocks,
+                # built directly from the CSC arrays of B
+                offsets = np.arange(num_rhos)[:, None]
+                data = np.tile(B.data, num_rhos)
+                indices = (B.indices + B.shape[0] * offsets).ravel()
+                indptr = np.append((B.indptr[:-1] + B.nnz * offsets).ravel(), len(data))
+                size = B.shape[0] * num_rhos
+                Ab_ld = csc_matrix((data, indices, indptr), shape=(size, size)) + R
             solvers = {}
             nus_last = copy.copy(nus)
         if dt not in solvers:
@@ -247,9 +266,12 @@ def integrate(
                 del solvers[next(iter(solvers))]
             Ab1_h = np.eye(Ab_h.shape[0]) + dt / 2.0 * Ab_h
             Ab2_h = np.linalg.inv(np.eye(Ab_h.shape[0]) - dt / 2.0 * Ab_h)
-            I_ld = [identity(A.shape[0], format="csc") for A in Ab_ld]
-            Ab1_ld = [I + dt / 2.0 * A for I, A in zip(I_ld, Ab_ld)]
-            Ab2_ld = [factorized(I - dt / 2.0 * A) for I, A in zip(I_ld, Ab_ld)]
+            if num_rhos > 0:
+                I_ld = identity(Ab_ld.shape[0], format="csc")
+                Ab1_ld = I_ld + dt / 2.0 * Ab_ld
+                Ab2_ld = factorized(I_ld - dt / 2.0 * Ab_ld)
+            else:
+                Ab1_ld = Ab2_ld = None
             solvers[dt] = (Ab1_h, Ab2_h, Ab1_ld, Ab2_ld)
         Ab1_h, Ab2_h, Ab1_ld, Ab2_ld = solvers[dt]
 
@@ -259,10 +281,10 @@ def integrate(
         # ld: with Ab_ld the LD transition matrix, the LD statistics follow
         # dy/dt = Ab_ld y + Uld h, and the Crank-Nicolson step is
         # y_new = (I - dt/2 Ab_ld)^-1 [(I + dt/2 Ab_ld) y + dt Uld (h + h_new) / 2]
-        if rho is not None:
+        if num_rhos > 0:
             mutation_ld = dt * Uld.dot((h + h_new) / 2)
-            ys = [Ab2_ld[i](Ab1_ld[i].dot(ys[i]) + mutation_ld) for i in range(len(ys))]
-        return h_new, ys
+            y = Ab2_ld(Ab1_ld.dot(y) + np.tile(mutation_ld, num_rhos))
+        return h_new, y
 
     Ab_h = Ab_ld = None
     dt_max = T * dt_fac
@@ -275,18 +297,20 @@ def integrate(
         if t + dt > T:
             dt = T - t
         if not adapt_dt:
-            h, ys = step(h, ys, t, dt)
+            h, y = step(h, y, t, dt)
         else:
             # compare one step with two half steps, and retry with a shorter step
             # if they disagree
-            h_full, ys_full = step(h, ys, t, dt)
-            h_half, ys_half = step(h, ys, t, dt / 2)
-            h_half, ys_half = step(h_half, ys_half, t + dt / 2, dt / 2)
+            h_full, y_full = step(h, y, t, dt)
+            h_half, y_half = step(h, y, t, dt / 2)
+            h_half, y_half = step(h_half, y_half, t + dt / 2, dt / 2)
             # The steps are second order, so the error of the two half steps is
             # about a third of their difference from the full step. Each of h and
             # the LD statistics for each rho is compared relative to its own
             # largest entry, as they differ in scale.
             err = 0
+            ys_full = np.split(y_full, num_rhos) if num_rhos > 0 else []
+            ys_half = np.split(y_half, num_rhos) if num_rhos > 0 else []
             for full, half in zip([h_full] + ys_full, [h_half] + ys_half):
                 scale = np.max(np.abs(half))
                 if scale > 0:
@@ -305,14 +329,15 @@ def integrate(
                     "Discontinuities (e.g., a piecewise model) can be handled by "
                     "splitting the epochs."
                 )
-            h, ys = h_half, ys_half
+            h, y = h_half, y_half
             # doubling the step multiplies the error by about 8
             if 8 * err < 1 and k > 0:
                 k -= 1
         t += dt
 
     Y[-1] = h
-    Y[:-1] = ys
+    if num_rhos > 0:
+        Y[:-1] = np.split(y, num_rhos)
 
     return Y
 
