@@ -366,9 +366,15 @@ class LDstats(list):
         ys = self[:-1]
 
         h_new = Numerics.split_h(h, pop_to_split, self.num_pops)
+        # the LD statistics for each rho are split with the same mapping, which we
+        # find once by splitting the indexes of the statistics
         ys_new = []
-        for y in ys:
-            ys_new.append(Numerics.split_ld(y, pop_to_split, self.num_pops))
+        if len(ys) > 0:
+            if any(len(y) != len(ys[0]) for y in ys):
+                raise ValueError("LD statistics for each rho must have the same length")
+            idx = Numerics.split_ld(np.arange(len(ys[0])), pop_to_split, self.num_pops)
+            idx = idx.astype(int)
+            ys_new = [np.asarray(y, dtype=float)[idx] for y in ys]
 
         if self.pop_ids is not None and new_ids is not None:
             new_pop_ids = copy.copy(self.pop_ids)
