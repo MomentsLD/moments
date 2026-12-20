@@ -1389,8 +1389,9 @@ def compute_ld_statistics(
         ``{pos}\\t{map (cM)}\\t{additional maps}\\n``. Required to use ``r_bins``.
     :param str map_name: If None, takes the first map column, otherwise takes the
         specified map column with the name matching the recombination map file header.
-    :param str map_sep: Deprecated! We now read the recombination map, splitting by
-        any white space. Previous behaviour: Tells pandas how to parse the recombination map.
+    :param str map_sep: Deprecated and has no effect (will be removed in version
+        1.8.0). We now read the recombination map, splitting by any white space.
+        Previous behaviour: Tells pandas how to parse the recombination map.
     :param str pop_file: A file the specifies the population for each sample in the VCF.
         Each sample is listed on its own line, in the format "{sample}\t{pop}". The
         first line must be "sample\tpop".
@@ -1424,6 +1425,13 @@ def compute_ld_statistics(
         and report our progress with the given spacing.
     :param bool use_cache: If True, cache intermediate results.
     """
+    if map_sep is not None:
+        warnings.warn(
+            "map_sep is deprecated and has no effect, and will be removed in version "
+            "1.8.0. The recombination map is split by any white space.",
+            category=DeprecationWarning,
+            stacklevel=2,
+        )
 
     # check the arguments before reading the VCF, which can be slow
     _check_ld_statistics_args(

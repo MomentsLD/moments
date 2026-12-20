@@ -275,7 +275,6 @@ def cached_projection(proj_to, proj_from, hits):
 def project(F_from, proj_to):
     proj_from = len(F_from) - 1
     if proj_to == proj_from:
-        print("Projection to same size does not change anything, of course")
         return F_from
     elif proj_to > proj_from:
         raise ValueError("Projection must be to smaller size!")

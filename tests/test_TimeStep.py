@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import numpy as np
 import moments
@@ -60,8 +61,9 @@ class AdaptiveTimeStep(unittest.TestCase):
 
     def test_unchanged_when_no_step_is_shortened(self):
         # At equilibrium and constant size, the full step and the two half steps
-        # agree, so no step is shortened and adapt_dt=True gives exactly the same
-        # result as the default, without and with selection.
+        # agree, so no step is shortened and adapt_dt=True gives the same result as
+        # the default (up to rounding, as the two half steps are kept), without and
+        # with selection.
         n = 100
         for gamma in (0, -1.0):
             fs0 = moments.Spectrum(
@@ -71,7 +73,7 @@ class AdaptiveTimeStep(unittest.TestCase):
             fs.integrate([1], 0.1, gamma=gamma)
             fs_adapt = fs0.copy()
             fs_adapt.integrate([1], 0.1, gamma=gamma, adapt_dt=True)
-            self.assertTrue(np.array_equal(fs.data, fs_adapt.data))
+            self.assertTrue(np.allclose(fs.data, fs_adapt.data, rtol=1e-12, atol=0))
 
     def test_three_populations_with_migration(self):
         # With three or more populations, integrate_nD updates the spectrum in place,
@@ -84,6 +86,46 @@ class AdaptiveTimeStep(unittest.TestCase):
         fs = fs0.copy()
         fs.integrate([0.05, 2, 0.5], 0.02, m=m, adapt_dt=True)
         self.assertLess(max_rel_error(fs, ref), 1e-3)
+
+
+class ModelFunctionArguments(unittest.TestCase):
+    def test_dt_fac_and_adapt_dt_are_passed_to_integrate(self):
+        # Calls each built-in demographic model with dt_fac and adapt_dt, recording
+        # the calls to Spectrum.integrate: every call should receive both values.
+        D1, D2, D3 = (
+            moments.Demographics1D,
+            moments.Demographics2D,
+            moments.Demographics3D,
+        )
+        models = [
+            (D1.two_epoch, (2, 0.1), [10]),
+            (D1.growth, (2, 0.1), [10]),
+            (D1.bottlegrowth, (0.5, 2, 0.1), [10]),
+            (D1.three_epoch, (0.5, 2, 0.1, 0.05), [10]),
+            (D2.bottlegrowth, (0.5, 2, 0.1), [6, 6]),
+            (D2.bottlegrowth_split, (0.5, 2, 0.1, 0.05), [6, 6]),
+            (D2.bottlegrowth_split_mig, (0.5, 2, 1, 0.1, 0.05), [6, 6]),
+            (D2.split_mig, (1, 2, 0.1, 1), [6, 6]),
+            (D2.IM, (0.5, 1, 2, 0.1, 1, 1), [6, 6]),
+            (D2.IM_pre, (2, 0.1, 0.5, 1, 2, 0.1, 1, 1), [6, 6]),
+            (
+                D3.out_of_Africa,
+                (2, 0.1, 0.5, 0.1, 0.5, 2, 0.5, 2, 0.05, 1, 1, 1, 1),
+                [4, 4, 4],
+            ),
+        ]
+        for model, params, ns in models:
+            with mock.patch.object(
+                moments.Spectrum,
+                "integrate",
+                autospec=True,
+                side_effect=moments.Spectrum.integrate,
+            ) as integrate:
+                model(params, ns, dt_fac=0.005, adapt_dt=True)
+            self.assertGreater(integrate.call_count, 0, msg=model.__name__)
+            for call in integrate.call_args_list:
+                self.assertEqual(call.kwargs["dt_fac"], 0.005, msg=model.__name__)
+                self.assertEqual(call.kwargs["adapt_dt"], True, msg=model.__name__)
 
 
 if __name__ == "__main__":

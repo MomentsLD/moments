@@ -73,6 +73,25 @@ class LDTestCase(unittest.TestCase):
             F = moments.TwoLocus.Demographics.equilibrium(ns, rho=rho).project(4)
             self.assertTrue(np.allclose(y[ii], [F.D2(), F.Dz(), F.pi2()], rtol=5e-2))
 
+    def test_rhos_together_match_each_rho_alone(self):
+        # The LD statistics for all rho are integrated as one system. Integrating
+        # several rho together should give the same LD statistics as integrating
+        # each rho alone (up to rounding), here with three populations, size
+        # changes, and migration.
+        rhos = [0, 1, 20, 300]
+
+        def integrate(rho):
+            y = moments.LD.Demographics1D.snm(rho=rho).split(0).split(1)
+            m = [[0, 1, 0], [2, 0, 1], [0, 1, 0]]
+            y.integrate(lambda t: [1 + 5 * t, 0.3, 2], 0.1, rho=rho, m=m)
+            return y
+
+        together = integrate(rhos)
+        for ii, rho in enumerate(rhos):
+            alone = integrate(rho)
+            self.assertTrue(np.allclose(together[ii], alone[0], rtol=1e-12, atol=0))
+            self.assertTrue(np.allclose(together[-1], alone[-1], rtol=1e-12, atol=0))
+
 
 class SplitStats(unittest.TestCase):
     def setUp(self):
@@ -320,6 +339,95 @@ class PulseLD(unittest.TestCase):
         y2 = y.merge(0, 1, 0.1)
         y1 = y1.marginalize([0])
         self.assertTrue(np.all(y1[0] == y2[0]))
+
+
+class IntegrationTimeSteps(unittest.TestCase):
+    def test_second_order_in_time(self):
+        # Integrates a split with different sizes using dt_fac 0.04 and 0.02, and
+        # compares the LD statistics to a small-step reference, relative to the
+        # largest statistic for each rho. For a second-order scheme, halving the time
+        # step reduces the error about four-fold.
+        rho = [0, 1, 10, 100]
+        y0 = moments.LD.Demographics1D.snm(rho=rho).split(0)
+
+        def integrate(dt_fac):
+            y = copy.deepcopy(y0)
+            y.integrate([2, 0.1], 0.5, rho=rho, dt_fac=dt_fac)
+            return np.array(y[:-1])
+
+        ref = integrate(0.0005)
+        scale = np.abs(ref).max(axis=1, keepdims=True)
+        err1 = np.max(np.abs(integrate(0.04) - ref) / scale)
+        err2 = np.max(np.abs(integrate(0.02) - ref) / scale)
+        self.assertGreater(err1 / err2, 3)
+
+    def test_adapt_dt_bottleneck(self):
+        # A sudden reduction to nu=0.01 with dt_fac=0.1: with fixed time steps the
+        # LD statistics are far from a small-step reference, while with adapt_dt
+        # they agree closely.
+        rho = [0, 10, 1000]
+        y0 = moments.LD.Demographics1D.snm(rho=rho)
+
+        def integrate(dt_fac, adapt_dt):
+            y = copy.deepcopy(y0)
+            y.integrate([0.01], 0.5, rho=rho, dt_fac=dt_fac, adapt_dt=adapt_dt)
+            return np.array(y[:-1])
+
+        ref = integrate(0.0001, False)
+        scale = np.abs(ref).max(axis=1, keepdims=True)
+        err_fixed = np.max(np.abs(integrate(0.1, False) - ref) / scale)
+        err_adapt = np.max(np.abs(integrate(0.1, True) - ref) / scale)
+        self.assertGreater(err_fixed, 1)
+        self.assertLess(err_adapt, 1e-4)
+
+    def test_adapt_dt_smooth(self):
+        # A split followed by growth and migration: with adapt_dt, the LD and
+        # heterozygosity statistics agree with a small-step reference.
+        rho = [0, 1, 10, 100]
+        y0 = moments.LD.Demographics1D.snm(rho=rho).split(0)
+        nu = lambda t: [0.1 * 100 ** (t / 0.5), 1.0]
+
+        def integrate(dt_fac, adapt_dt):
+            y = copy.deepcopy(y0)
+            y.integrate(
+                nu, 0.5, rho=rho, m=[[0, 1], [1, 0]], dt_fac=dt_fac, adapt_dt=adapt_dt
+            )
+            return y
+
+        ref = integrate(0.0005, False)
+        y = integrate(0.02, True)
+        for a, b in zip(y, ref):
+            self.assertLess(np.max(np.abs(a - b)) / np.abs(b).max(), 1e-4)
+
+    def test_model_functions_pass_time_step_arguments(self):
+        # Calls each built-in LD demographic model with dt_fac and adapt_dt,
+        # recording the calls to LDstats.integrate: every call should receive both
+        # values.
+        D1, D2, D3 = (
+            moments.LD.Demographics1D,
+            moments.LD.Demographics2D,
+            moments.LD.Demographics3D,
+        )
+        models = [
+            (D1.two_epoch, (2, 0.1)),
+            (D1.three_epoch, (0.5, 2, 0.1, 0.05)),
+            (D1.growth, (2, 0.1)),
+            (D1.bottlegrowth, (0.5, 2, 0.1)),
+            (D2.split_mig, (1, 2, 0.1, 1)),
+            (D3.out_of_Africa, (2, 0.1, 0.5, 0.1, 0.5, 2, 0.5, 2, 0.05, 1, 1, 1, 1)),
+        ]
+        for model, params in models:
+            with mock.patch.object(
+                moments.LD.LDstats,
+                "integrate",
+                autospec=True,
+                side_effect=moments.LD.LDstats.integrate,
+            ) as integrate:
+                model(params, rho=[0, 1], dt_fac=0.005, adapt_dt=True)
+            self.assertGreater(integrate.call_count, 0, msg=model.__name__)
+            for call in integrate.call_args_list:
+                self.assertEqual(call.kwargs["dt_fac"], 0.005, msg=model.__name__)
+                self.assertEqual(call.kwargs["adapt_dt"], True, msg=model.__name__)
 
 
 class TestDemographics1D(unittest.TestCase):

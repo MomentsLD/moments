@@ -1041,5 +1041,53 @@ class TestObjectiveFunctions(unittest.TestCase):
         self.assertEqual(val, -Inference._out_of_bounds_val)
 
 
+class TestTimeStepArguments(TempFilesTestCase):
+    """
+    dt_fac and adapt_dt given to the inference functions are passed to each
+    computation of the expected SFS or LD statistics.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.graph = self.write("graph.yaml", GRAPH)
+        self.options = self.write("options.yaml", "parameters:" + size_param("NA", "A"))
+        self.kwargs = dict(dt_fac=0.005, adapt_dt=True)
+
+    def check_calls(self, calls):
+        self.assertGreater(len(calls), 0)
+        for call in calls:
+            self.assertEqual(call.kwargs["dt_fac"], 0.005)
+            self.assertEqual(call.kwargs["adapt_dt"], True)
+
+    def test_SFS(self):
+        # Records the calls to Demes.SFS from optimize and from uncerts (with and
+        # without uL), which should all receive dt_fac and adapt_dt.
+        fs = moments.Demes.SFS(demes.loads(GRAPH), samples={"A": 6, "B": 6}, theta=1000)
+        with unittest.mock.patch("moments.Demes.SFS", wraps=moments.Demes.SFS) as sfs:
+            Inference.optimize(self.graph, self.options, fs, maxiter=3, **self.kwargs)
+            Inference.uncerts(self.graph, self.options, fs, **self.kwargs)
+            Inference.uncerts(self.graph, self.options, fs, uL=0.25, **self.kwargs)
+        self.check_calls(sfs.call_args_list)
+
+    def test_LD(self):
+        # Records the calls to Demes.LD from compute_bin_stats, optimize_LD and
+        # uncerts_LD, which should all receive dt_fac and adapt_dt.
+        rs = [0, 1e-5, 1e-4]
+        y = Inference.compute_bin_stats(demes.loads(GRAPH), ["A", "B"], rs=rs)
+        y = moments.LD.Inference.sigmaD2(y)
+        means = [np.array(m) for m in y]
+        varcovs = [np.diag((0.01 * m) ** 2 + 1e-12) for m in means]
+        kwargs = dict(pop_ids=["A", "B"], rs=rs, normalization="A", **self.kwargs)
+        with unittest.mock.patch("moments.Demes.LD", wraps=moments.Demes.LD) as ld:
+            Inference.compute_bin_stats(
+                demes.loads(GRAPH), ["A", "B"], rs=rs, **self.kwargs
+            )
+            Inference.optimize_LD(
+                self.graph, self.options, means, varcovs, maxiter=3, **kwargs
+            )
+            Inference.uncerts_LD(self.graph, self.options, means, varcovs, **kwargs)
+        self.check_calls(ld.call_args_list)
+
+
 if __name__ == "__main__":
     unittest.main()

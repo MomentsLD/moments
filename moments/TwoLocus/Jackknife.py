@@ -170,8 +170,6 @@ def closest_ijk_sides(i, j, k, n, jump):
             for jj in range(1, n - ii):
                 kk = n - ii - jj
                 possible_ijk.append((ii, jj, kk))
-    else:
-        print("not on a side")
     possible_ijk = np.array(possible_ijk)
     smallests = np.argpartition(
         np.sum((np.array([fi, fj, fk]) - possible_ijk / (1.0 * n)) ** 2, axis=1), 6
@@ -390,14 +388,6 @@ def closest_ijk_edges(i, j, k, n, jump):
             ordered_set[-1] = new_ordered_set[-1]
             j_range = np.max(ordered_set[:, 1]) - np.min(ordered_set[:, 1])
             next_index += 1
-
-    elif j == 0 and n + jump - i - j - k == 0:  # AB/aB
-        while i_range < 2 or k_range < 2:
-            print("oh no")
-
-    elif k == 0 and n + jump - i - j - k == 0:  # AB/Ab
-        while i_range < 2 or j_range < 2:
-            print("oh no")
 
     return ordered_set
 

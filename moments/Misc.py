@@ -84,9 +84,10 @@ def ms_command(theta, ns, core, iter, recomb=0, rsites=None, seeds=None):
            Otherwise, three integers should be passed. Example: (132, 435, 123)
     """
     warnings.warn(
-        "Functions relating to `ms` are deprecated in favor of `demes`, will be "
-        "removed in a future version",
+        "Functions relating to `ms` are deprecated in favor of `demes`, and will be "
+        "removed in version 1.8.0.",
         category=DeprecationWarning,
+        stacklevel=2,
     )
 
     if len(ns) > 1:

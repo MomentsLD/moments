@@ -845,6 +845,23 @@ class Spectrum(np.ma.masked_array):
             if model is not None:
                 model.evolve(tf, Npop, m)
 
+        if tf == 0:
+            return
+
+        # the population sizes and migration rates must match the number of
+        # populations (as functions, they are checked at time zero)
+        sizes = Npop(0) if callable(Npop) else Npop
+        if np.ndim(sizes) != 1 or len(sizes) != len(n):
+            raise ValueError(
+                f"Npop must give {len(n)} population sizes, one for each population."
+            )
+        if m is not None and len(n) > 1:
+            mig = m(0) if callable(m) else m
+            if np.shape(mig) != (len(n), len(n)):
+                raise ValueError(
+                    f"The migration matrix m must have shape ({len(n)}, {len(n)})."
+                )
+
         if gamma is None:
             gamma = 0
         if h is None:
